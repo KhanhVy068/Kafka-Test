@@ -1,0 +1,5 @@
+
+kafka:
+  clusters:
+    - name: ${KAFKA_CLUSTER_NAME:nt132-kafka}
+      bootstrapServers: ${KAFKA_BOOTSTRAP_SERVER}

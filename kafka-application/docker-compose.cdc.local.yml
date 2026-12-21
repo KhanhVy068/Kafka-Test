@@ -1,0 +1,185 @@
+# Layer after docker-compose.local.yml and docker-compose.cdc.yml.
+x-local-kafka: &local-kafka
+  KAFKA_BOOTSTRAP_SERVERS: broker:9092
+x-local-inventory: &local-inventory
+  <<: *local-kafka
+  INVENTORY_DB_HOST: inventory-postgres
+  INVENTORY_DB_PORT: "5432"
+
+services:
+  broker:
+    image: apache/kafka:4.1.2
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@broker:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - cdc_broker_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "broker:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  inventory-postgres:
+    image: postgres:17.6-bookworm
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_USER: inventory_admin
+      POSTGRES_DB: ${INVENTORY_DB_NAME:-inventory_db}
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_ADMIN_PASSWORD:?Set LOCAL_POSTGRES_ADMIN_PASSWORD}
+      INVENTORY_DB_USER: ${INVENTORY_DB_USER:-inventory_user}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?Set INVENTORY_DB_PASSWORD}
+      CDC_DB_USER: ${CDC_DB_USER:-inventory_cdc}
+      CDC_DB_PASSWORD: ${CDC_DB_PASSWORD:?Set CDC_DB_PASSWORD}
+    volumes:
+      - cdc_inventory_data:/var/lib/postgresql/data
+      - ./services/inventory/schema.sql:/opt/inventory/schema.sql:ro
+      - ./docker/init-inventory-cdc.sql:/docker-entrypoint-initdb.d/10-inventory.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  db-init:
+    image: postgres:17.6-bookworm
+    depends_on:
+      inventory-postgres:
+        condition: service_healthy
+      stock-view-postgres:
+        condition: service_healthy
+    environment:
+      LOCAL_POSTGRES_ADMIN_PASSWORD: ${LOCAL_POSTGRES_ADMIN_PASSWORD:?required}
+      INVENTORY_DB_NAME: ${INVENTORY_DB_NAME:-inventory_db}
+      INVENTORY_DB_USER: ${INVENTORY_DB_USER:-inventory_user}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?required}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?required}
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?required}
+      STOCK_VIEW_DB_NAME: ${STOCK_VIEW_DB_NAME:-stock_view_db}
+      STOCK_VIEW_DB_USER: ${STOCK_VIEW_DB_USER:-stock_view_user}
+      STOCK_VIEW_DB_PASSWORD: ${STOCK_VIEW_DB_PASSWORD:?required}
+    volumes:
+      - ./docker/init-local-dbs.sh:/init-local-dbs.sh:ro
+      - ./services/inventory/schema.sql:/schemas/inventory.sql:ro
+      - ./services/payment/schema.sql:/schemas/payment.sql:ro
+      - ./services/notification/schema.sql:/schemas/notification.sql:ro
+      - ./services/stock_view/schema.sql:/schemas/stock_view.sql:ro
+    command: ["sh", "/init-local-dbs.sh"]
+
+  topic-init:
+    image: apache/kafka:4.1.2
+    depends_on:
+      broker:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      BOOTSTRAP_SERVER: broker:9092
+      KAFKA_BIN: /opt/kafka/bin
+      CDC_TOPIC_PREFIX: nt132_inventory
+    volumes:
+      - ../kafka-infrastructure/topics/init_topics.sh:/init_topics.sh:ro
+    entrypoint: ["timeout", "240", "bash", "/init_topics.sh"]
+
+  connect:
+    environment:
+      BOOTSTRAP_SERVERS: broker:9092
+      CDC_SOURCE_HOST: inventory-postgres
+      CDC_SOURCE_PORT: "5432"
+    depends_on:
+      topic-init:
+        condition: service_completed_successfully
+      broker:
+        condition: service_healthy
+      inventory-postgres:
+        condition: service_healthy
+  cdc-consumer:
+    environment:
+      <<: *local-kafka
+      STOCK_VIEW_DB_HOST: stock-view-postgres
+      STOCK_VIEW_DB_PORT: "5432"
+    depends_on:
+      stock-view-postgres:
+        condition: service_healthy
+  cdc-adapter:
+    init: true
+    stop_signal: SIGINT
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: broker:9092
+  inventory:
+    environment:
+      <<: *local-inventory
+      GROUP_CDC_ADAPTER: ${GROUP_CDC_ADAPTER:-nt132-cdc-adapter-group}
+    depends_on: &local-db-ready
+      cdc-adapter:
+        condition: service_started
+      db-init:
+        condition: service_completed_successfully
+      broker:
+        condition: service_healthy
+  inventory-outbox:
+    environment: *local-inventory
+  payment:
+    depends_on: *local-db-ready
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: broker:9092
+      PAYMENT_MODE: ${PAYMENT_MODE:-random}
+      PAYMENT_SUCCESS_RATE: ${PAYMENT_SUCCESS_RATE:-0.9}
+      PAYMENT_DB_HOST: inventory-postgres
+      PAYMENT_DB_PORT: "5432"
+      PAYMENT_DB_NAME: payment_db
+      PAYMENT_DB_USER: payment_user
+  notification:
+    depends_on: *local-db-ready
+    environment:
+      <<: *local-kafka
+      NOTIFICATION_DB_HOST: inventory-postgres
+      NOTIFICATION_DB_PORT: "5432"
+      NOTIFICATION_DB_NAME: notification_db
+      NOTIFICATION_DB_USER: notification_user
+  stock-view:
+    depends_on: *local-db-ready
+    environment: *local-kafka
+  order:
+    environment: *local-kafka
+  flash-sale:
+    environment: *local-kafka
+  uc02:
+    image: ${APP_IMAGE:-nt132-kafka-app:tv4-v1}
+    profiles: ["tools"]
+    init: true
+    entrypoint: ["python", "-Bu", "-m", "load_testing.flash_sale_controller"]
+    command: ["--help"]
+    environment:
+      <<: *local-inventory
+      INVENTORY_DB_NAME: ${INVENTORY_DB_NAME:-inventory_db}
+      INVENTORY_DB_USER: ${INVENTORY_DB_USER:-inventory_user}
+      INVENTORY_DB_PASSWORD: ${INVENTORY_DB_PASSWORD:?required}
+      PAYMENT_DB_HOST: inventory-postgres
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?required}
+      NOTIFICATION_DB_HOST: inventory-postgres
+      NOTIFICATION_DB_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?required}
+      STOCK_VIEW_DB_HOST: stock-view-postgres
+      STOCK_VIEW_DB_NAME: ${STOCK_VIEW_DB_NAME:-stock_view_db}
+      STOCK_VIEW_DB_USER: ${STOCK_VIEW_DB_USER:-stock_view_user}
+      STOCK_VIEW_DB_PASSWORD: ${STOCK_VIEW_DB_PASSWORD:?required}
+      GROUP_INVENTORY: ${GROUP_INVENTORY:-inventory-group}
+      TOPIC_ORDERS: ${TOPIC_ORDERS:-orders.created}
+      PGCONNECT_TIMEOUT: "5"
+      PGOPTIONS: "-c statement_timeout=10000"
+      UC02_PROJECT: ${COMPOSE_PROJECT_NAME}
+      TOPIC_PAYMENTS_RESULTS: ${TOPIC_PAYMENTS_RESULTS:-payments.results}
+      PAYMENT_MODE: ${PAYMENT_MODE:-random}
+
+volumes:
+  cdc_broker_data:
+  cdc_inventory_data:

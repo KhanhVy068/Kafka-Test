@@ -1,0 +1,13 @@
+services:
+  kafbat-ui:
+    ports: !override
+      - "127.0.0.1:${KAFBAT_UI_PORT:-8080}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: ${KAFKA_CLUSTER_NAME:-nt132-cluster-local}
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: ${KAFKA_BOOTSTRAP_SERVER:?Set Kafka bootstrap servers}
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: nt132-connect
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: ${KAFKA_CONNECT_URL:-http://connect:8083}
+networks:
+  default:
+    external: true
+    name: ${KAFKA_NETWORK:-nt132-cluster-local-net}

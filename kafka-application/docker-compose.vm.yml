@@ -1,0 +1,14 @@
+# Two separate hosts. No external Docker network or PostgreSQL forwarding.
+services:
+  stock-view-postgres:
+    ports: !reset []
+  connect:
+    ports: !override
+      - "${APPLICATION_VM_HOST:?Set private Application IPv4}:${CDC_CONNECT_PORT:-28083}:8083"
+  uc02:
+    environment:
+      EXPECTED_CLUSTER_ID: ${KAFKA_CLUSTER_ID:?Set the Kafka VM cluster ID}
+      KAFKA_VM_HOST: ${KAFKA_VM_HOST:?Set private Kafka IPv4}
+  inventory:
+    environment:
+      EXPECTED_TOPIC_RF: "3"

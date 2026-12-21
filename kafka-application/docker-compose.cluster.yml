@@ -1,0 +1,9 @@
+# Last layer after distributed for the Docker Desktop lab only.
+networks:
+  default:
+    external: true
+    name: ${KAFKA_NETWORK:-nt132-cluster-local-net}
+services:
+  inventory:
+    environment:
+      EXPECTED_TOPIC_RF: "3"

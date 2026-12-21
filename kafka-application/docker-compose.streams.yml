@@ -1,0 +1,52 @@
+x-streams: &streams
+  STREAMS_APPLICATION_ID: ${STREAMS_APPLICATION_ID:-nt132-inventory-consistency-v1}
+  STREAMS_BOOTSTRAP_SERVERS: ${STREAMS_BOOTSTRAP_SERVERS:-${VM_KAFKA_BOOTSTRAP}}
+  STREAMS_REPLICATION_FACTOR: ${STREAMS_REPLICATION_FACTOR:-3}
+  STREAMS_MIN_ISR: ${STREAMS_MIN_ISR:-2}
+  STREAMS_PROCESSING_GUARANTEE: ${STREAMS_PROCESSING_GUARANTEE:-exactly_once_v2}
+  STREAMS_STATE_DIR: ${STREAMS_STATE_DIR:-/state}
+  STREAMS_NUM_THREADS: ${STREAMS_NUM_THREADS:-1}
+  STREAMS_COMMIT_INTERVAL_MS: ${STREAMS_COMMIT_INTERVAL_MS:-250}
+  STREAMS_PARTITIONS: ${STREAMS_PARTITIONS:-2}
+  DISCREPANCY_THRESHOLD_MS: ${DISCREPANCY_THRESHOLD_MS:-10000}
+  DISCREPANCY_CHECK_INTERVAL_MS: ${DISCREPANCY_CHECK_INTERVAL_MS:-1000}
+  DISCREPANCY_RETENTION_MS: ${DISCREPANCY_RETENTION_MS:-604800000}
+  CDC_TOPIC_PREFIX: ${CDC_TOPIC_PREFIX:-nt132_inventory}
+  STOCK_VIEW_CDC_TOPIC_PREFIX: ${STOCK_VIEW_CDC_TOPIC_PREFIX:-nt132_stock_view}
+  TOPIC_CONSISTENCY: ${TOPIC_CONSISTENCY:-inventory.consistency}
+  TOPIC_DISCREPANCIES: ${TOPIC_DISCREPANCIES:-inventory.discrepancies}
+services:
+  stock-view-postgres:
+    command: ["postgres","-c","wal_level=logical","-c","max_replication_slots=10","-c","max_wal_senders=10"]
+    environment:
+      STOCK_VIEW_CDC_USER: ${STOCK_VIEW_CDC_USER:-stock_view_cdc}
+      STOCK_VIEW_CDC_PASSWORD: ${STOCK_VIEW_CDC_PASSWORD:?Set STOCK_VIEW_CDC_PASSWORD}
+      STOCK_VIEW_CDC_PUBLICATION: ${STOCK_VIEW_CDC_PUBLICATION:-nt132_stock_view_pub}
+  connect:
+    environment:
+      CDC_SOURCE_VIEW_HOST: stock-view-postgres
+      CDC_SOURCE_VIEW_PORT: "5432"
+      CDC_SOURCE_VIEW_DB: ${STOCK_VIEW_DB_NAME:-stock_view_db}
+      CDC_SOURCE_VIEW_USER: ${STOCK_VIEW_CDC_USER:-stock_view_cdc}
+      CDC_SOURCE_VIEW_PASSWORD: ${STOCK_VIEW_CDC_PASSWORD:?required}
+  uc02:
+    environment:
+      <<: *streams
+      STOCK_VIEW_CDC_SLOT: ${STOCK_VIEW_CDC_SLOT:-nt132_stock_view_slot}
+      STOCK_VIEW_CDC_PUBLICATION: ${STOCK_VIEW_CDC_PUBLICATION:-nt132_stock_view_pub}
+  inventory-streams:
+    build: ../kafka-streams
+    image: ${STREAMS_IMAGE:-nt132-inventory-streams:local}
+    environment: *streams
+    volumes:
+      - streams_state:${STREAMS_STATE_DIR:-/state}
+    restart: unless-stopped
+    stop_grace_period: 45s
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:7070/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+volumes:
+  streams_state:

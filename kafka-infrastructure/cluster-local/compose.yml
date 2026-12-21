@@ -1,6 +1,6 @@
 name: nt132-cluster-local
 x-env: &env
-  CLUSTER_ID: "Nt132LabQxeR9bHuor3Gag"
+  CLUSTER_ID: "${KAFKA_CLUSTER_ID:-Nt132LabQxeR9bHuor3Gag}"
   KAFKA_PROCESS_ROLES: broker,controller
   KAFKA_CONTROLLER_QUORUM_VOTERS: 1@broker1:9093,2@broker2:9093,3@broker3:9093
   KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
@@ -31,8 +31,8 @@ services:
     environment:
       <<: *env
       KAFKA_NODE_ID: "1"
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker1:19092,HOST://127.0.0.1:29091
-    ports: ["127.0.0.1:29091:9092"]
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker1:19092,HOST://${KAFKA_ADVERTISED_HOST:-127.0.0.1}:${KAFKA_BROKER_1_PORT:-29091}
+    ports: ["${KAFKA_BIND_IP:-127.0.0.1}:${KAFKA_BROKER_1_PORT:-29091}:9092"]
     volumes: ["data1:/var/lib/kafka/data"]
   broker2:
     <<: *node
@@ -40,8 +40,8 @@ services:
     environment:
       <<: *env
       KAFKA_NODE_ID: "2"
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker2:19092,HOST://127.0.0.1:29092
-    ports: ["127.0.0.1:29092:9092"]
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker2:19092,HOST://${KAFKA_ADVERTISED_HOST:-127.0.0.1}:${KAFKA_BROKER_2_PORT:-29092}
+    ports: ["${KAFKA_BIND_IP:-127.0.0.1}:${KAFKA_BROKER_2_PORT:-29092}:9092"]
     volumes: ["data2:/var/lib/kafka/data"]
   broker3:
     <<: *node
@@ -49,12 +49,12 @@ services:
     environment:
       <<: *env
       KAFKA_NODE_ID: "3"
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker3:19092,HOST://127.0.0.1:29093
-    ports: ["127.0.0.1:29093:9092"]
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://broker3:19092,HOST://${KAFKA_ADVERTISED_HOST:-127.0.0.1}:${KAFKA_BROKER_3_PORT:-29093}
+    ports: ["${KAFKA_BIND_IP:-127.0.0.1}:${KAFKA_BROKER_3_PORT:-29093}:9092"]
     volumes: ["data3:/var/lib/kafka/data"]
 networks:
   lab:
-    name: nt132-cluster-local-net
+    name: ${KAFKA_NETWORK:-nt132-cluster-local-net}
 volumes:
   data1:
   data2:
