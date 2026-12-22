@@ -3,9 +3,8 @@ import {api,post,useData,live,job,Alert,Badge,Table,fmt,arr,when} from "./shared
 import {Notice,Cards,Metrics,Plot,broker,list,ratio} from "./Cluster"
 
 const fields=[
-  ["stock","Tồn kho",2000,2147483647],["count","Tổng đơn",1000,10000],
-  ["rate","Đơn / giây",10,1000],["quantity","SL / đơn",1,1000],
-  ["threshold","Ngưỡng ACK",100,10000],["hold","Giữ dừng tối đa (s)",25,120]
+  ["count","Tổng đơn",300,10000],["rate","Đơn / giây",3,1000],
+  ["hold","Thời gian dừng (giây)",25,120]
 ] as const
 const criteria={leader:"Leader thay đổi",shrink:"ISR giảm",sent:"Tiếp tục nhận đơn",processed:"Inventory tiếp tục xử lý",
  target:"Partition mục tiêu nhận đơn",online:"Broker trở lại",restored:"ISR phục hồi đầy đủ",missing:"Không thiếu Order ID",
@@ -27,7 +26,11 @@ function Timeline({s}:any){
   ["audit","Đối soát",s.audit?.ok]
  ]
  const index=steps.findIndex(x=>x[0]===s.stage)
- return <section><h2>Diễn biến sự cố</h2><div className="timeline">{steps.map(([key,label,evidence],i)=>{
+ return <section><header><h2>Diễn biến sự cố</h2><Badge v={s.running?"RUNNING":s.cancelled?"STOPPED":s.ok?"PASS":"FAIL"}/></header>
+ <progress className="uc03-progress" aria-label="Số bước đã xác nhận" max={steps.length} value={steps.filter(x=>x[2]).length}/>
+ {s.offline_delta&&<p className="uc03-hint">Trong lúc broker dừng · {fmt(delta.sent)} ACK mới, trong đó {fmt(delta.target_sent)} trên partition mục tiêu · {fmt(delta.processed)} đơn được xử lý.</p>}
+ {!s.running&&s.offline_delta&&delta.sent===0&&<p className="uc03-hint">Chưa ghi nhận ACK mới trong thời gian dừng. Hãy giảm tốc độ phát hoặc tăng số đơn để kéo dài phiên.</p>}
+ <div className="timeline">{steps.map(([key,label,evidence],i)=>{
  const failed=(s.error&&s.last_stage===key)||(key==="audit"&&s.audit?.ok===false)
  const status=failed?"Thất bại":evidence?"Hoàn thành":s.running&&index===i?"Đang thực hiện":
  !s.run_id||s.running&&index<i?"Chờ thực hiện":"Chưa đủ dữ liệu"
@@ -50,7 +53,7 @@ function Report({s}:any){
  <small>Đo từ lúc yêu cầu Docker đến mẫu quan sát, gồm cả độ trễ lấy mẫu.</small>
  <Table cols={["Yêu cầu dừng","Xác nhận dừng","Leader mới","Khởi động lại","Broker online","Đủ ISR"]} rows={[[s.stop_requested_at,s.stopped_at,s.switch_at,s.started_broker_at,s.online_at,s.restored_at].map(when)]}/>
  </section>
- <Timeline s={s}/>
+
  <small>{marks.map(([,label],i)=>(i+1)+" · "+label).join("     ")}</small>
  <div className="plots">
  {Object.entries({"Đơn tích lũy":{sent:"ACK",processed:"Xử lý"},"Consumer Lag":{consumer_lag:"Lag"},
@@ -73,53 +76,109 @@ function Report({s}:any){
 export function Failover(){
  const c=live("cluster"), s=live("uc03"), j=job(), h=useData("uc03/history")
  const [mode,M]=useState("auto"),[part,P]=useState(0),[node,N]=useState(""),[topic,T]=useState(""),[selected,S]=useState(""),[msg,A]=useState("")
+ const [count,setCount]=useState(String(fields[0][2])), [qty,setQty]=useState("1")
+ const [rate,setRate]=useState(String(fields[1][2]))
+ const [stock,setStock]=useState(""), [threshold,setThreshold]=useState("")
+ const [pending,setPending]=useState("")
  const running=s?.running, manual=(running?s.options.mode:mode)==="manual", orders=c?.names?.orders
  const target=running?s.options.partition:part, p=c?.rows?.[orders+":"+target], shown=topic||orders
+ const requiredStock=Number(count)*Number(qty)
+ const autoThreshold=Math.max(1,Math.min(100,Math.floor(Number(count)/10)))
+ const opt=running?s.options:null
+ const waiting=!!pending&&pending!==s?.run_id
  const id=selected||(!running?s?.run_id:"")||(!s?.run_id?h.d?.find(x=>!x.running)?.run_id:"")
  const result=useData(id?"uc03/result/"+id:""), report=selected?result.d:running?s:result.d
  const eligible=c?.control_available&&c.expected===3, chosen=running&&s.broker!=null?String(s.broker):node||String(p?.leader??"")
- useEffect(()=>{if(s?.running===false) h.reload()},[s?.running])
+ useEffect(()=>{
+   if(s?.run_id===pending) setPending("")
+   if(s?.running===false) h.reload()
+   if(s?.running) S("")
+ },[s?.running,s?.run_id,pending])
+ useEffect(()=>{
+   if(!waiting) return
+   const timer=setTimeout(()=>{setPending("");h.reload()},15000)
+   return ()=>clearTimeout(timer)
+ },[waiting])
+ useEffect(()=>{if(!eligible||running||c?.status!=="ONLINE") A("")},[eligible,running,c?.status])
  function command(path:string){
    j.run(async()=>{A("");await post("uc03/"+path)})
  }
  return <>
- <section><header><h2>Duy trì xử lý đơn hàng khi Broker gặp sự cố</h2><small>Broker Failover & Recovery</small></header>
+ <section className="uc03">
+ <header><h2>Chuyển Leader và phục hồi broker</h2>
+ <span className={"tag "+(eligible?"good":"warn")}>Broker Control · {eligible?"Đã kết nối":c?"Chỉ quan sát":"Đang kết nối"}</span></header>
  <Notice c={c}/>
  <Alert v={!s?"Đang kết nối UC03…":!eligible?(c?.control_reason||"Đang xác minh quyền điều khiển broker."):""}/>
- <form onSubmit={e=>{
+ <form onInvalidCapture={e=>{
+  const advanced=(e.target as HTMLElement).closest("details")
+  if(advanced) advanced.open=true
+ }} onSubmit={e=>{
   e.preventDefault()
-  const body:any=Object.fromEntries(new FormData(e.currentTarget))
-  for(const [k] of fields) body[k]=Number(body[k])
-  j.run(async()=>{A("");await post("uc03/start",{...body,mode,partition:part});S("");N("")})
+  if(!eligible||running||waiting||!s||c.status!=="ONLINE"||!p) return
+  const form=new FormData(e.currentTarget)
+  const body={mode,partition:part,product:String(form.get("product")||"P"),
+    count:Number(count),rate:Number(form.get("rate")),hold:Number(form.get("hold")),
+    quantity:Number(qty),stock:Number(stock||requiredStock),
+    threshold:manual?autoThreshold:Number(threshold||autoThreshold)}
+  j.run(async()=>{
+    A("")
+    const run=await post("uc03/start",body)
+    setPending(run.run_id)
+    S("");N("");T("")
+  })
  }}>
- <fieldset className="scenario" disabled={running||j.busy} key={s?.run_id}>
- <label>Tiền tố mã sản phẩm riêng<input name="product" required pattern="[A-Za-z0-9_\\-]{1,28}" defaultValue={s?.options?.product||"P"}/></label>
- {fields.map(([k,label,value,max])=><label key={k}>{label}<input name={k} type="number" required min={k==="hold"?5:k==="count"?2:1} max={max} defaultValue={s?.options?.[k]??value} readOnly={manual&&k==="threshold"}/></label>)}
- <label>Partition mục tiêu<select value={target} onChange={e=>P(+e.target.value)}>{arr(c?.partitions).filter(x=>x.topic===orders).map(x=><option key={x.partition} value={x.partition}>{orders} · P{x.partition}</option>)}</select></label>
+ <fieldset disabled={running||waiting||j.busy} className="uc03-config">
+ <div className="scenario">
+ {fields.map(([k,label,value,max])=><label key={k}>{label}
+ <input name={k} type="number" required min={k==="hold"?5:k==="count"?2:1} max={max}
+ {...(k==="count"?{value:opt?.count??count,onChange:e=>setCount(e.target.value)}:
+ k==="rate"?{value:opt?.rate??rate,onChange:e=>setRate(e.target.value)}:
+ {key:running?s.run_id:"draft",defaultValue:opt?.[k]??value})}/></label>)}
+ <label>Partition mục tiêu<select value={target} onChange={e=>{P(+e.target.value);N("");T("")}}>{!p&&<option value={target}>P{target} · Chờ dữ liệu</option>}{arr(c?.partitions).filter(x=>x.topic===orders).map(x=><option key={x.partition} value={x.partition}>{orders} · P{x.partition}</option>)}</select></label>
  <label>Chế độ<select value={running?s.options.mode:mode} onChange={e=>M(e.target.value)}><option value="auto">Tự động</option><option value="manual">Thủ công</option></select></label>
+ </div>
+ <details>
+ <summary>Cấu hình nâng cao</summary>
+ <div className="scenario">
+ <label>Tiền tố mã sản phẩm<input key={running?s.run_id:"draft"} name="product" required pattern="[A-Za-z0-9_\-]{1,28}" defaultValue={opt?.product||"P"}/></label>
+ <label>SL / đơn<input type="number" required min="1" max="1000" value={opt?.quantity??qty} onChange={e=>setQty(e.target.value)}/></label>
+ <label>Tồn kho ban đầu<input type="number" min={requiredStock} max="2147483647" placeholder={"Tự động · "+requiredStock} value={opt?.stock??stock} onChange={e=>setStock(e.target.value)}/></label>
+ {!manual&&<label>Ngưỡng ACK<input type="number" min="1" max={Math.max(1,Number(count)-1)} placeholder={"Tự động · "+autoThreshold} value={opt?.threshold??threshold} onChange={e=>setThreshold(e.target.value)}/></label>}
+ </div>
+ <small>Mỗi phiên tạo một mã riêng. Để trống tồn kho để tự tính đủ cho mọi đơn.</small>
+ </details>
  </fieldset>
- <small>Tồn kho phải đủ cho mọi đơn. Chế độ thủ công tự khởi động lại broker khi hết thời gian giữ dừng.</small>
+ {!running&&Number(count)>0&&Number(qty)>0&&<small>Thời gian phát dự kiến · {Math.ceil(Number(count)/Number(rate||1))} giây</small>}
+ <p className="uc03-hint">{manual?"Chọn dừng Leader khi đang phát đơn. Broker tự khởi động lại khi hết thời gian dừng.":
+ "Sau "+fmt(opt?.threshold??Number(threshold||autoThreshold))+" ACK, hệ thống sẽ dừng Leader của P"+target+" rồi tự khởi động lại."}</p>
  <div className="row">
- <button type="button" disabled={j.busy} onClick={()=>j.run(async()=>{A("");await api("uc03/check");A("Hệ thống sẵn sàng")})}>Kiểm tra hệ thống</button>
- <button className="primary" disabled={!s||!eligible||running||j.busy||c?.status!=="ONLINE"||!p}>Bắt đầu demo</button>
+ <button type="button" disabled={running||waiting||j.busy} onClick={()=>j.run(async()=>{A("");await api("uc03/check");A("Hệ thống sẵn sàng")})}>Kiểm tra hệ thống</button>
+ <button className="primary" disabled={!s||!eligible||waiting||running||j.busy||c?.status!=="ONLINE"||!p}>Bắt đầu demo</button>
  <button type="button" disabled={!running||j.busy} onClick={()=>command("stop")}>Dừng phiên demo</button>
- <button type="button" onClick={()=>{S("");result.reload();document.getElementById("report")?.scrollIntoView()}}>Xem kết quả</button>
- <button type="button" onClick={()=>{h.reload();document.getElementById("runs")?.scrollIntoView()}}>Xem lịch sử</button>
+ {waiting&&<span role="status">Đang mở phiên {pending}…</span>}
  </div></form>
  {manual&&<><div className="row notice"><select value={chosen} disabled={s?.broker!=null&&running} onChange={e=>N(e.target.value)}>{arr(c?.brokers).map(b=><option key={b.id} value={b.id}>Broker {b.id}</option>)}</select>
  <button disabled={!eligible||!running||s.sale_status!=="RUNNING"||s.broker!=null||j.busy||!chosen||c.status!=="ONLINE"} onClick={()=>command("brokers/"+chosen+"/stop")}>Dừng Broker</button>
  <button disabled={!eligible||!running||!["stopping","election","continuity"].includes(s.stage)||j.busy} onClick={()=>command("brokers/"+s.broker+"/start")}>Khởi động lại Broker</button></div>
  {chosen&&+chosen!==p?.leader&&(!running||s?.broker==null)&&<p className="warn">Broker chọn không giữ Leader mục tiêu.</p>}</>}
- <p>{msg}</p><Alert v={j.error||result.e||h.e}/>
+ {msg&&<p role="status" className="tag good">{msg}</p>}
+ <Alert v={j.error||result.e||h.e}/>
  </section>
+ {report&&<Timeline s={report}/>}
  <section><header><h2>Cluster hiện tại · {orders} P{target}</h2>
  <select value={shown||""} onChange={e=>T(e.target.value)}>{[...new Set(arr(c?.partitions).map(x=>x.topic))].map(t=><option key={t}>{t}</option>)}</select></header>
+ {report&&<div className="flow" aria-live="polite">
+ <span>{report.run_id} · {report.target} · Leader trước <b>{broker(report.old_leader)}</b></span>
+ <span>→ Leader mới <b>{broker(report.new_leader)}</b></span>
+ <span>ACK <strong>{fmt(report.samples?.at(-1)?.sent)}</strong></span>
+ <span>Đã xử lý <strong>{fmt(report.samples?.at(-1)?.processed)}</strong></span>
+ </div>}
  <Metrics items={[["Active Brokers",c?.active],["Offline Brokers",c?.observed?c.expected-c.active:null],["Active Controller",c?.controller],["RF",p?.rf],["ISR",ratio(p)],["Min ISR",p?.minimum],["Under-replicated",c?.urp],["Offline Partitions",c?.offline]]}/>
  {arr(c?.partitions).filter(x=>x.topic===shown).map(x=><div key={x.partition} className="flow">P{x.partition} · {x.leader==null?"Không có Leader":<><span>Producer →</span><b>Leader {broker(x.leader)}</b>→ Consumer · Sao chép → <b>{list(x.followers.filter(i=>x.isr.includes(i)))}</b></>}</div>)}
  </section>
  <Cards c={c} topic={shown} selected={shown===orders?target:null}/>
  <div id="report">{report?<Report s={report}/>:<p>{id?"Đang tải kết quả…":"Chưa có phiên"}</p>}</div>
- <section id="runs"><h2>Lịch sử demo</h2><Table cols={["Phiên","Sản phẩm","Bắt đầu","Kết thúc","Broker","Leader","Chuyển (s)","ISR (s)","Kết quả"]}
- rows={arr(h.d).map(x=>[<button onClick={()=>{S(x.running?"":x.run_id);document.getElementById("report")?.scrollIntoView()}}>{x.run_id}</button>,x.product,when(x.started_at),when(x.ended_at),broker(x.broker),broker(x.old_leader??x.broker)+" → "+broker(x.new_leader),x.stop_to_observed_switch_s,x.start_to_full_isr_s,<Badge v={x.running?"Running":x.ok?"PASS":"FAIL"}/>])}/></section>
+ <section id="runs"><header><h2>Lịch sử demo</h2><button onClick={h.reload}>Cập nhật</button></header><Table cols={["Phiên","Sản phẩm","Bắt đầu","Kết thúc","Broker","Leader","Chuyển (s)","ISR (s)","Kết quả"]}
+ rows={arr(h.d).map(x=>[<button disabled={running} onClick={()=>{S(x.running?"":x.run_id);document.getElementById("report")?.scrollIntoView()}}>{x.run_id}</button>,x.product,when(x.started_at),when(x.ended_at),broker(x.broker),broker(x.old_leader??x.broker)+" → "+broker(x.new_leader),x.stop_to_observed_switch_s,x.start_to_full_isr_s,<Badge v={x.running?"Running":x.ok?"PASS":"FAIL"}/>])}/></section>
  </>
 }

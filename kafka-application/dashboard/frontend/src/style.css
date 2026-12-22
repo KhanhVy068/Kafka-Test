@@ -450,3 +450,12 @@ nav a {font-size:13px}
 .compare strong{font-size:2rem;font-variant-numeric:tabular-nums}
 details pre{max-width:min(58vw,740px);max-height:350px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:600px){.timeline{grid-template-columns:1fr}.compare{grid-template-columns:1fr}}
+
+.uc03-config {border:0; padding:0; margin:0; min-width:0}
+.uc03-config .scenario {grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:12px}
+.uc03-config label {min-width:0}
+.uc03-config details {margin:12px 0 0;border-top:1px solid #e0e8ed;padding-top:10px}
+.uc03-config summary {cursor:pointer;color:#146663;font-weight:600;width:fit-content}
+.uc03-config details .scenario {margin-top:10px}
+.uc03-hint {margin:10px 0 15px;color:#38566a}
+.uc03-progress {display:block;width:100%;height:10px;accent-color:#137a76;margin:0 0 16px}

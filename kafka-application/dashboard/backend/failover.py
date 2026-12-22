@@ -117,8 +117,14 @@ def healthy(c):
 @router.get("/check")
 def check():
     c = cluster.current()
-    if not ready.is_set() or lease.exists() or not healthy(c):
-        raise HTTPException(409,"Cần cluster lab đủ broker, Leader, ISR và không còn yêu cầu phục hồi.")
+    if not ready.is_set():
+        raise HTTPException(409,"UC03 đang khởi tạo. Vui lòng kiểm tra lại sau.")
+    if lease.exists():
+        raise HTTPException(409,"Còn yêu cầu phục hồi broker. Kiểm tra phiên trước và watchdog.")
+    if not c.get("control_available"):
+        raise HTTPException(409,c.get("control_reason") or "Broker Control chưa sẵn sàng.")
+    if not healthy(c):
+        raise HTTPException(409,"Kiểm tra 3 broker, Leader, RF=3, ISR=3 và Min ISR=2 của các topic UC03.")
     if not c["groups"] or any(v!="STABLE" for k,v in c["groups"].items() if k!=c.get("streams_group")):
         raise HTTPException(409,"Chờ các Consumer Group ổn định.")
     try:

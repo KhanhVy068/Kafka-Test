@@ -62,6 +62,22 @@ def record(kind, key, description):
     events.appendleft(dict(at=utc(), kind=kind, target=key, detail=description))
 
 
+def control_reason(verified):
+    if not verified:
+        return "Cluster ID chưa được xác minh."
+    if LOCAL and control.controller is not None:
+        return ""
+    if not REMOTE_CLUSTER:
+        return "UC03 cần cụm ba broker và chế độ điều khiển phù hợp."
+    if control.controller is None:
+        if lab.option("BROKER_CONTROL_MODE") != "ssh":
+            return "Chỉ quan sát. Cần cài Broker Control trên VM Kafka và bật SSH giới hạn trên VM Application."
+        return "Cấu hình SSH của Broker Control chưa hợp lệ. Kiểm tra máy đích, Cluster ID và đường dẫn khóa."
+    if not control_ok:
+        return "Chưa xác minh được Broker Control. Kiểm tra SSH giữa hai VM, agent và quorum Kafka."
+    return ""
+
+
 def update(data):
     global previous, snapshot, last
     now = utc()
@@ -71,9 +87,8 @@ def update(data):
     if REMOTE_CLUSTER and not controller:
         controller=stream_quorum.get("id") if time.monotonic()-stream_quorum.get("at",0)<12 else None
     verified=bool(cluster_id and cluster_id==data.get("cluster_id"))
-    allowed=verified and (LOCAL or (REMOTE_CLUSTER and control_ok)) and control.controller is not None
-    reason="" if allowed else ("Cluster ID chưa được xác minh." if not verified
-          else "Chỉ quan sát. Broker Control chưa được cấu hình hoặc mất kết nối.")
+    reason=control_reason(verified)
+    allowed=not reason
     if previous:
         for i in hosts.keys() ^ previous["hosts"].keys():
             up = i in hosts
