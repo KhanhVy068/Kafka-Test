@@ -34,6 +34,20 @@ class Remote(TestCase):
         cluster.unavailable()
         self.assertTrue(all(b["status"]=="UNKNOWN" for b in cluster.current()["brokers"]))
 
+    def test_check_distinguishes_observe_from_ssh_failure(self):
+        with patch.object(f.ready,"is_set",return_value=True), \
+             patch.object(f.control,"controller",None), \
+             patch.object(cluster.lab,"option",return_value="observe"):
+            cluster.update(self.data)
+            with self.assertRaises(f.HTTPException) as error:
+                f.check()
+            self.assertEqual(error.exception.status_code,409)
+            self.assertIn("Chỉ quan sát",error.exception.detail)
+        cluster.control_ok=False
+        cluster.update(self.data)
+        self.assertIn("quorum",cluster.current()["control_reason"])
+        self.assertFalse(cluster.current()["control_available"])
+
     def test_wrong_cluster(self):
         cluster.update(dict(self.data,cluster_id="other"))
         self.assertFalse(f.healthy(cluster.current()))
