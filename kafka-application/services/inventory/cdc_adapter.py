@@ -2,8 +2,8 @@
 """Chuyển đổi sự kiện thay đổi dữ liệu từ Debezium thành Event nghiệp vụ của hệ thống.
 
 Các Topic nguồn (Debezium CDC):
-  nt132_inventory.public.products
-  nt132_inventory.public.reservations
+  cdc.inventory.products
+  cdc.inventory.reservations
 
 Các Topic đích (Event nghiệp vụ):
   inventory.updated
@@ -33,10 +33,10 @@ from config.topics import TOPIC_INVENTORY_RESULTS, TOPIC_INVENTORY_UPDATED
 
 logger = logging.getLogger(__name__)
 
-CDC_PREFIX = os.getenv("CDC_TOPIC_PREFIX", "nt132_inventory")
-PRODUCTS_TOPIC = f"{CDC_PREFIX}.public.products"
-RESERVATIONS_TOPIC = f"{CDC_PREFIX}.public.reservations"
-GROUP_CDC_ADAPTER = os.getenv("GROUP_CDC_ADAPTER", "nt132-cdc-adapter-group")
+CDC_PREFIX = os.getenv("CDC_TOPIC_PREFIX", "cdc.inventory")
+PRODUCTS_TOPIC = f"{CDC_PREFIX}.products"
+RESERVATIONS_TOPIC = f"{CDC_PREFIX}.reservations"
+GROUP_CDC_ADAPTER = os.getenv("GROUP_CDC_ADAPTER", "cdc-adapter-group")
 
 
 def event_id_for(kind, identity):

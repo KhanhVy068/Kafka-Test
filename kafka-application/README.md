@@ -5,7 +5,7 @@ Order → Inventory → Payment → Notification, với projection Stock View ri
 ## CDC cho bảng sản phẩm
 
 PostgreSQL Inventory → WAL (`pgoutput`) → Debezium / Kafka Connect →
-`nt132_inventory.public.products` → CDC consumer → `stock_view_db.public.cdc_products`.
+`cdc.inventory.products` → CDC consumer → `stock_view_db.public.cdc_products`.
 Luồng này nhận cả SQL trực tiếp. Bảng `stock_levels` tiếp tục phục vụ luồng
 `inventory.updated` của Transactional Outbox. Broker VM1 và database ngoài dùng được qua
 overlay CDC. Overlay local bổ sung Kafka KRaft và PostgreSQL Inventory cho máy phát triển.

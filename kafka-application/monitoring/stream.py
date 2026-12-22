@@ -9,7 +9,7 @@ from config import kafka_config as cfg, topics
 settings = json.loads(sys.argv[1])
 names = dict(orders=topics.TOPIC_ORDERS, payments=topics.TOPIC_PAYMENTS_RESULTS,
              updated=topics.TOPIC_INVENTORY_UPDATED, inventory=topics.TOPIC_INVENTORY_RESULTS)
-cdc = [settings["prefix"]+".public."+table for table in ("products", "reservations")]
+cdc = [settings["prefix"]+"."+table for table in ("products", "reservations")]
 groups = {cfg.GROUP_INVENTORY: [names["orders"], names["payments"]],
           cfg.GROUP_PAYMENT: [names["inventory"]], cfg.GROUP_NOTIFICATION: [names["payments"]],
           cfg.GROUP_STOCK_VIEW: [names["updated"]], settings["group"]: cdc}

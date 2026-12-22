@@ -292,7 +292,7 @@ def run(uc, action, project, key=None, items=None, payment_result=None):
                          parent_order_id=uuid4().hex if uc == 4 else key,
                          items=[], phase="ARMED" if uc == 4 else "NEW")
             if uc == 4:
-                state.update(group_id="uc04-basket-"+key, offsets={}, ends={}, processed_events=[])
+                state.update(group_id="inventory-replay-"+key[:8], offsets={}, ends={}, processed_events=[])
                 if action == "normal":
                     state["phase"] = "NORMAL"
         else:

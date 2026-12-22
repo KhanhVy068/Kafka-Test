@@ -11,8 +11,8 @@ from services.stock_view import database as view
 
 env = os.environ
 topics = {
-    env["CDC_TOPIC_PREFIX"]+".public.products": "inventory",
-    env["STOCK_VIEW_CDC_TOPIC_PREFIX"]+".public.stock_levels": "stock_view",
+    env["CDC_TOPIC_PREFIX"]+".products": "inventory",
+    env["STOCK_VIEW_CDC_TOPIC_PREFIX"]+".levels": "stock_view",
     env["TOPIC_CONSISTENCY"]: "consistency",
     env["TOPIC_DISCREPANCIES"]: "alerts"
 }
@@ -87,8 +87,8 @@ def observe():
                         print("Invalid monitoring record",m.topic(),m.partition(),m.offset(),file=sys.stderr)
                 data={k:f.result() for k,f in jobs.items()}
                 data["connect"]="RUNNING" if isinstance(data["connect"],list) else "UNKNOWN"
-                data["names"]=dict(inventory=env["CDC_TOPIC_PREFIX"]+".public.products",
-                                   stock_view=env["STOCK_VIEW_CDC_TOPIC_PREFIX"]+".public.stock_levels",
+                data["names"]=dict(inventory=env["CDC_TOPIC_PREFIX"]+".products",
+                                   stock_view=env["STOCK_VIEW_CDC_TOPIC_PREFIX"]+".levels",
                                    updated=env.get("TOPIC_INVENTORY_UPDATED","inventory.updated"))
                 if loading:
                     for pos in c.position(parts):

@@ -85,7 +85,7 @@ services:
     environment:
       BOOTSTRAP_SERVER: broker:9092
       KAFKA_BIN: /opt/kafka/bin
-      CDC_TOPIC_PREFIX: nt132_inventory
+      CDC_TOPIC_PREFIX: cdc.inventory
     volumes:
       - ../kafka-infrastructure/topics/init_topics.sh:/init_topics.sh:ro
     entrypoint: ["timeout", "240", "bash", "/init_topics.sh"]
@@ -118,7 +118,7 @@ services:
   inventory:
     environment:
       <<: *local-inventory
-      GROUP_CDC_ADAPTER: ${GROUP_CDC_ADAPTER:-nt132-cdc-adapter-group}
+      GROUP_CDC_ADAPTER: ${GROUP_CDC_ADAPTER:-cdc-adapter-group}
     depends_on: &local-db-ready
       cdc-adapter:
         condition: service_started

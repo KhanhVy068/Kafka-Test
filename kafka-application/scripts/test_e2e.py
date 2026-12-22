@@ -127,7 +127,7 @@ def run(run_id, timeout):
         observer.assign([TopicPartition(t, p, offset) for (t, p), offset in start.items()])
         groups = {"inventory-group": [orders, payments], "notification-group": [payments],
                   "stock-view-group": [updates], "payment-group": [results],
-                  "nt132-cdc-adapter-group": [PRODUCTS_TOPIC, RESERVATIONS_TOPIC]}
+                  "cdc-adapter-group": [PRODUCTS_TOPIC, RESERVATIONS_TOPIC]}
 
         def caught_up(target):
             for group, subscriptions in groups.items():

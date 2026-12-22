@@ -52,7 +52,7 @@ def configure():
     settings = dict(prefix=env["CDC_TOPIC_PREFIX"], group=env["GROUP_CDC_ADAPTER"])
     if "inventory-streams" in app:
         streams=app["inventory-streams"]["environment"]
-        settings.update(view=streams["STOCK_VIEW_CDC_TOPIC_PREFIX"]+".public.stock_levels",
+        settings.update(view=streams["STOCK_VIEW_CDC_TOPIC_PREFIX"]+".levels",
                         consistency=streams["TOPIC_CONSISTENCY"], alerts=streams["TOPIC_DISCREPANCIES"],
                         streams=streams["STREAMS_APPLICATION_ID"])
     return json.dumps(settings)

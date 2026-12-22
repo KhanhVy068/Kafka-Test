@@ -18,8 +18,8 @@ public final class StreamsApplication {
 
     // After a rebalance wait for source and repartition offsets to catch up before arming timers.
     static boolean caughtUp(Admin admin,String app,InventoryTopology t) throws Exception {
-        List<String> topics=List.of(t.inventory,t.view,app+"-inventory-by-product-repartition",
-                                    app+"-stock-view-by-product-repartition");
+        List<String> topics=List.of(t.inventory,t.view,app+"-inventory-repartition",
+                                    app+"-stock-repartition");
         var lookup=new HashMap<TopicPartition,OffsetSpec>();
         for (var topic:admin.describeTopics(topics).allTopicNames().get(6,TimeUnit.SECONDS).values())
             for (var p:topic.partitions()) lookup.put(new TopicPartition(topic.name(),p.partition()),OffsetSpec.latest());
@@ -35,8 +35,8 @@ public final class StreamsApplication {
 
     public static void main(String[] args) throws Exception {
         String app=env("STREAMS_APPLICATION_ID"), boot=env("STREAMS_BOOTSTRAP_SERVERS");
-        var topology=new InventoryTopology(env("CDC_TOPIC_PREFIX")+".public.products",
-            env("STOCK_VIEW_CDC_TOPIC_PREFIX")+".public.stock_levels",env("TOPIC_CONSISTENCY"),
+        var topology=new InventoryTopology(env("CDC_TOPIC_PREFIX")+".products",
+            env("STOCK_VIEW_CDC_TOPIC_PREFIX")+".levels",env("TOPIC_CONSISTENCY"),
             env("TOPIC_DISCREPANCIES"),number("STREAMS_PARTITIONS"),number("DISCREPANCY_THRESHOLD_MS"),
             number("DISCREPANCY_CHECK_INTERVAL_MS"));
         var props=new Properties();

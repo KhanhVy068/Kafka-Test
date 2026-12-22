@@ -33,7 +33,7 @@ import json,sys,datetime
 from confluent_kafka.admin import AdminClient
 from config.kafka_config import BOOTSTRAP_SERVERS
 topics=['orders.created','inventory.results','payments.results','inventory.updated',
-        'nt132_inventory.public.products','nt132_inventory.public.reservations']
+        'cdc.inventory.products','cdc.inventory.reservations']
 m=AdminClient({'bootstrap.servers':BOOTSTRAP_SERVERS,'log_level':0}).list_topics(timeout=6)
 rows={}
 for name in topics:

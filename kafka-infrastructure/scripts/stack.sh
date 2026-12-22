@@ -6,7 +6,7 @@ unset COMPOSE_PROFILES
 dc() { docker compose --env-file .env -f docker-compose.yml "$@"; }
 topics() {
     dc exec -T -e BOOTSTRAP_SERVER=kafka:19092 -e KAFKA_BIN=/opt/kafka/bin \
-        -e CDC_TOPIC_PREFIX=nt132_inventory -e VERIFY_ONLY="$1" kafka bash /work/topics/init_topics.sh
+        -e CDC_TOPIC_PREFIX=cdc.inventory -e VERIFY_ONLY="$1" kafka bash /work/topics/init_topics.sh
 }
 dc config -q
 case "${1:-}" in

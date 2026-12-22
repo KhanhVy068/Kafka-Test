@@ -21,7 +21,7 @@ def broker():
         endpoints={f"{node.host}:{node.port}" for node in metadata.brokers.values()}
         require(endpoints==set(BOOTSTRAP_SERVERS.split(",")), "Invalid advertised Kafka endpoints")
     wanted = ("orders.created", "inventory.results", "inventory.updated", "payments.results",
-              "nt132_inventory.public.products", "nt132_inventory.public.reservations")
+              "cdc.inventory.products", "cdc.inventory.reservations")
     for name in wanted:
         info = metadata.topics.get(name)
         require(info and not info.error and info.partitions, "Missing topic " + name)
@@ -50,7 +50,7 @@ def ready():
     admin = AdminClient({"bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"]})
     topics = admin.list_topics(timeout=8).topics
     for table in ("products", "reservations"):
-        name = "nt132_inventory.public." + table
+        name = "cdc.inventory." + table
         require(name in topics and topics[name].partitions, "Missing CDC topic " + name)
     for name in ("orders.created", "inventory.results", "inventory.updated", "payments.results"):
         require(name in topics, "Missing " + name)
@@ -62,8 +62,8 @@ def ready():
         GROUP_INVENTORY: {"orders.created", "payments.results"},
         GROUP_NOTIFICATION: {"payments.results"}, GROUP_PAYMENT: {"inventory.results"},
         GROUP_STOCK_VIEW: {"inventory.updated"},
-        os.getenv("GROUP_CDC_ADAPTER", "nt132-cdc-adapter-group"):
-            {"nt132_inventory.public.products", "nt132_inventory.public.reservations"},
+        os.getenv("GROUP_CDC_ADAPTER", "cdc-adapter-group"):
+            {"cdc.inventory.products", "cdc.inventory.reservations"},
     }
     require(len(expected) == 5, "Consumer group names must be distinct")
     for group, future in admin.describe_consumer_groups(list(expected), request_timeout=8).items():

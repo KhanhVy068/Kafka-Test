@@ -14,7 +14,7 @@ rf = int(env["STREAMS_REPLICATION_FACTOR"])
 minimum = env["STREAMS_MIN_ISR"]
 partitions = int(env["STREAMS_PARTITIONS"])
 topics = {
-    prefix+".public.stock_levels": (1, "delete", "-1"),
+    prefix+".levels": (1, "delete", "-1"),
     env["TOPIC_CONSISTENCY"]: (partitions, "compact", None),
     env["TOPIC_DISCREPANCIES"]: (partitions, "delete", env["DISCREPANCY_RETENTION_MS"]),
 }
@@ -51,7 +51,7 @@ def ensure_topics(create):
 
 def ensure_connector(config):
     name = "nt132-stock-view"
-    config.update({"topic.prefix":prefix,"slot.name":env["STOCK_VIEW_CDC_SLOT"],
+    config.update({"transforms.rename.replacement":prefix+".levels","slot.name":env["STOCK_VIEW_CDC_SLOT"],
                    "publication.name":env["STOCK_VIEW_CDC_PUBLICATION"]})
     url = base+name+"/config"
     try:

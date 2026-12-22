@@ -12,7 +12,7 @@ from common.kafka_client import commit_message, create_consumer
 from services.stock_view.database import get_connection
 
 
-TOPIC = "nt132_inventory.public.products"
+TOPIC = "cdc.inventory.products"
 GROUP = "nt132-products-mirror"
 logger = logging.getLogger(__name__)
 

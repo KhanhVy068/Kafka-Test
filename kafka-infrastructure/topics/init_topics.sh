@@ -41,7 +41,7 @@ main() {
     # Empty databases may not emit any snapshot row before the adapter subscribes.
     if [[ -n "${CDC_TOPIC_PREFIX:-}" ]]; then
         for topic in products reservations; do
-            local name="$CDC_TOPIC_PREFIX.public.$topic"
+            local name="$CDC_TOPIC_PREFIX.$topic"
             if [[ ${VERIFY_ONLY:-0} != 1 ]]; then
                 "$cli" --bootstrap-server "$bootstrap" --create --if-not-exists \
                     --topic "$name" --partitions 1 --replication-factor 1 \

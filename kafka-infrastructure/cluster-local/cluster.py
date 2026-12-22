@@ -14,8 +14,8 @@ DC = ['docker', 'compose', '-p', 'nt132-cluster-local', '-f', 'compose.yml']
 IDS = {1, 2, 3}
 BOOT = ','.join(f'broker{i}:19092' for i in sorted(IDS))
 TOPICS = {'orders.created': 2, 'inventory.results': 2, 'payments.results': 2,
-          'inventory.updated': 2, 'nt132_inventory.public.products': 1,
-          'nt132_inventory.public.reservations': 1}
+          'inventory.updated': 2, 'cdc.inventory.products': 1,
+          'cdc.inventory.reservations': 1}
 
 
 def dc(*args, capture=False):
@@ -162,7 +162,7 @@ def main():
     if args.uc01:
         import os
         n=int(os.getenv("STREAMS_PARTITIONS","2"))
-        TOPICS.update({os.getenv("STOCK_VIEW_CDC_TOPIC_PREFIX","nt132_stock_view")+".public.stock_levels":1,
+        TOPICS.update({os.getenv("STOCK_VIEW_CDC_TOPIC_PREFIX","cdc.stock")+".levels":1,
                        os.getenv("TOPIC_CONSISTENCY","inventory.consistency"):n,
                        os.getenv("TOPIC_DISCREPANCIES","inventory.discrepancies"):n})
     if action in ('config','up'):

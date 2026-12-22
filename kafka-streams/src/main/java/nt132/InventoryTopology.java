@@ -15,7 +15,7 @@ public final class InventoryTopology {
     static final ObjectMapper JSON = new ObjectMapper();
     static final AtomicLong rejected = new AtomicLong();
     static final Set<String> snapshots = ConcurrentHashMap.newKeySet();
-    static final String STORE = "discrepancy-store", DUE = "pending-store";
+    static final String STORE = "discrepancy", DUE = "pending";
     final String inventory, view, consistency, alerts;
     final int partitions;
     final long threshold, interval;
@@ -84,6 +84,7 @@ public final class InventoryTopology {
     }
 
     KTable<String,String> table(StreamsBuilder builder, String topic, String source) {
+        String topicName=source.equals("stock-view")?"stock":source;
         var string=Serdes.String();
         KStream<String,String> raw=builder.stream(topic,Consumed.with(string,string));
         KStream<String,String> normalized=raw.map((key,value)->{
@@ -101,11 +102,11 @@ public final class InventoryTopology {
             }
         });
         return normalized.filter((key,value)->key!=null)
-            .repartition(Repartitioned.<String,String>as(source+"-by-product")
+            .repartition(Repartitioned.<String,String>as(topicName)
                 .withKeySerde(string).withValueSerde(string).withNumberOfPartitions(partitions))
             .groupByKey(Grouped.with(string,string))
             .reduce(InventoryTopology::newest,Materialized.<String,String,KeyValueStore<org.apache.kafka.common.utils.Bytes,byte[]>>
-                as(source+"-store").withKeySerde(string).withValueSerde(string).withCachingDisabled())
+                as(topicName).withKeySerde(string).withValueSerde(string).withCachingDisabled())
             .mapValues(v->v==null || parse(v).path("deleted").asBoolean()?null:v);
     }
 

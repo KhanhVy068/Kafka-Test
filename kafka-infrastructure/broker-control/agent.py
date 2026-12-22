@@ -62,7 +62,7 @@ def quorum(cid):
 
 def safe_leader(output,node,partition):
     expected={"orders.created":2,"inventory.results":2,"inventory.updated":2,"payments.results":2,
-              "nt132_inventory.public.products":1,"nt132_inventory.public.reservations":1}
+              "cdc.inventory.products":1,"cdc.inventory.reservations":1}
     seen=set()
     for line in output.splitlines():
         fields=dict(re.findall(r"(Topic|Partition|Leader|Replicas|Isr):\s*([^\s]+)",line))

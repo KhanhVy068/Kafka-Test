@@ -1,6 +1,6 @@
 TARGET="orders.created:0"
 KEYS={f"{name}:{i}" for name in ("orders.created","inventory.results","payments.results","inventory.updated") for i in (0,1)}
-KEYS.update("nt132_inventory.public."+table+":0" for table in ("products","reservations"))
+KEYS.update("cdc.inventory."+table+":0" for table in ("products","reservations"))
 IDS={1,2,3}
 
 def healthy(s):
