@@ -199,12 +199,12 @@ def worker(rid,item):
     cmd=b.sale_command('--run-id',rid,'--product',item.product_id,
                  '--count',str(item.count),'--quantity',str(item.quantity),'--rate',str(item.rate))
     try:
-        with subprocess.Popen(cmd,cwd=b.ROOT,env=b.ENV,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+        with subprocess.Popen(cmd,cwd=b.ROOT,env=b.ENV,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                               text=True,encoding='utf8') as proc:
-            for line in proc.stdout:
-                if line.startswith('{'):
-                    jobs[rid]=json.loads(line)
-            if proc.wait()!=0 or jobs[rid].get('status')=='STARTING':
+            for sample in cluster.sale_samples(proc):
+                jobs[rid]=sample
+            proc.wait()
+            if jobs[rid].get('status') not in ('FAILED','STOPPED','COMPLETED'):
                 jobs[rid]={'run_id':rid,'status':'WORKER_ERROR','check':'Check history and CLI.'}
     except Exception:
         jobs[rid]={'run_id':rid,'status':'WORKER_ERROR'}
@@ -216,8 +216,11 @@ def worker(rid,item):
 def sale(item:Sale):
     if sale_lock.locked():
         raise HTTPException(409,'Flash Sale đang chạy.')
-    if not one(item.product_id)['is_active']:
+    product = one(item.product_id)
+    if not product['is_active']:
         raise HTTPException(409,'Sản phẩm đã ngừng hoạt động.')
+    if product['stock'] < item.count * item.quantity:
+        raise HTTPException(409,'Tồn kho hiện tại không đủ cho số lượng của phiên demo.')
     if not sale_lock.acquire(False):
         raise HTTPException(409,'Flash Sale đang chạy.')
     rid='FS-'+uuid4().hex[:12]
@@ -377,8 +380,20 @@ def cluster_view(view:Literal['status','brokers','partitions','events','quorum']
     return data if view == 'status' else data[view]
 
 
+@router.get('/monitor')
+def kafka_monitor():
+    return cluster.live()
+
+
+@router.post('/monitor/replay/{session_id}')
+def watch_replay(session_id: SessionKey):
+    group = 'inventory-replay-' + session_id[:8]
+    cluster.watch_replay(group)
+    return {'consumer_group': group}
+
+
 @app.websocket('/ws/{channel}')
-async def realtime(ws:WebSocket,channel:Literal['services','sales','rebalance','cluster','uc03','uc01'],run_id:str=''):
+async def realtime(ws:WebSocket,channel:Literal['services','sales','rebalance','cluster','uc03','uc01','monitor'],run_id:str=''):
     if ws.headers.get('origin') not in origins|{None}:
         await ws.close(code=1008)
         return
@@ -392,6 +407,8 @@ async def realtime(ws:WebSocket,channel:Literal['services','sales','rebalance','
                     data=failover.status()
                 elif channel=='cluster':
                     data=cluster.current()
+                elif channel=='monitor':
+                    data=cluster.live()
                 elif channel=='sales':
                     data=jobs.get(run_id,{'status':'UNKNOWN','run_id':run_id})
                 elif channel=='services':
@@ -402,7 +419,7 @@ async def realtime(ws:WebSocket,channel:Literal['services','sales','rebalance','
             except HTTPException as e:
                 await ws.send_json({'error':e.detail})
             try:
-                await asyncio.wait_for(ws.receive_text(),timeout={'uc01':1.5,'uc03':1,'cluster':1,'services':3,'sales':1,'rebalance':5}[channel])
+                await asyncio.wait_for(ws.receive_text(),timeout={'uc01':1.5,'uc03':1,'cluster':1,'services':3,'sales':1,'rebalance':5,'monitor':min(cluster.interval,1)}[channel])
             except asyncio.TimeoutError:
                 pass
     except WebSocketDisconnect:

@@ -1,6 +1,99 @@
 * {
   box-sizing: border-box;
 }
+.monitor-controls {
+  padding: 12px 16px;
+}
+.monitor-controls .row {
+  gap: 8px 12px;
+}
+.monitor-options {
+  margin-top: 8px;
+}
+.monitor-options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.monitor-options select {
+  max-width: min(100%, 245px);
+}
+.monitor-cluster, .break-token {
+  overflow-wrap: anywhere;
+}
+.offset-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 108px;
+}
+.offset-progress progress {
+  width: 65px;
+  accent-color: #137a76;
+}
+.distribution-branches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 8px;
+}
+.replay-partition + .replay-partition {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e1e8ed;
+}
+.dashboard.demo-mode aside {
+  width: 172px;
+  padding: 18px 8px;
+}
+.dashboard.demo-mode nav {
+  margin-top: 18px;
+}
+.dashboard.demo-mode main {
+  margin-left: 172px;
+  padding: 16px clamp(12px, 2vw, 30px);
+  max-width: none;
+}
+.dashboard.demo-mode main > header {
+  margin-bottom: 10px;
+}
+.dashboard.demo-mode section {
+  padding: 12px 16px;
+  min-width: 0;
+  margin-bottom: 12px;
+}
+.dashboard.demo-mode section header {
+  margin-bottom: 8px;
+}
+.dashboard.demo-mode .metrics b {
+  font-size: clamp(17px, 1.6vw, 27px);
+}
+.dashboard.demo-mode .split strong {
+  font-size: clamp(17px, 1.6vw, 27px);
+}
+.dashboard.demo-mode .monitor-panel .scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.dashboard.demo-mode footer,
+.dashboard.demo-mode aside > a {
+  display: none;
+}
+.monitor-effects .leader-change,
+.monitor-effects .offset-changed {
+  animation: leader-observed 1.4s ease-out;
+}
+@keyframes leader-observed {
+  from { box-shadow: inset 0 0 0 4px #2b73bd; }
+  to { box-shadow: inset 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .monitor-effects .leader-change,
+  .monitor-effects .offset-changed { animation: none; }
+}
+@media (max-width: 780px) {
+  .dashboard.demo-mode aside { width: 65px; }
+  .dashboard.demo-mode main { margin-left: 65px; }
+}
 body {
   font:
     14px/1.5 "Segoe UI",

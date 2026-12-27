@@ -126,13 +126,13 @@ export function Badge({ v }: { v: any }) {
     <span
       className={
         "tag " +
-        (/^(online|pass|ok|stable|running|active|success|completed|done|ready|synced|assigned|true)$/i.test(
+        (/^(live|online|pass|ok|stable|running|active|success|completed|done|ready|synced|assigned|consistent|đã bắt kịp|true)$/i.test(
           v,
         )
           ? "good"
-          : /offline|critical|fail|error|failed|faulty|failure|rejected|false/i.test(v)
+          : /offline|disconnected|critical|fail|error|failed|faulty|stock_mismatch|failure|rejected|false/i.test(v)
             ? "bad"
-            : v==="DEGRADED"?"warn":"")
+            : /^(degraded|stale|draining|đang đọc)$/i.test(v)?"warn":v==="FROZEN"?"lead":"")
       }
     >
       {fmt(v)}

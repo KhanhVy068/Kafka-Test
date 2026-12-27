@@ -19,7 +19,7 @@ from services.notification import database as notification
 from services.stock_view import database as stock_view
 from load_testing.flash_sale import run_flash_sale, _validate_options, order_prefix
 from load_testing.flash_sale_metrics import (
-    Delivery, partition_stats, business, pending, percent, settled, payments_applied,
+    Delivery, partition_stats, business, pending, percent, settled, payments_applied, dashboard_partition_stats,
 )
 
 FINAL = {"FAILED", "STOPPED", "COMPLETED"}
@@ -177,7 +177,17 @@ for line in sys.stdin:
             return dict(partition_stats({}, {}, {}, sent, "UNKNOWN"), kafka_error="Probe unavailable")
 
 
-def start_flash_sale(product_id, count, quantity=1, rate=0, run_id=None, *, drain_timeout=3600, on_sample=None):
+class DashboardSamples:
+    def sample(self, sent):
+        print('{"request":"kafka_snapshot"}', flush=True)
+        line = sys.stdin.readline()
+        if not line:
+            return partition_stats({}, {}, {}, sent, "UNKNOWN")
+        return dashboard_partition_stats(json.loads(line), sent)
+
+
+def start_flash_sale(product_id, count, quantity=1, rate=0, run_id=None, *, drain_timeout=3600, on_sample=None,
+                     dashboard_samples=False):
     """Run until settled. Call from a worker, observe/stop from any other process."""
     if run_id is None:
         run_id = "FS-" + uuid4().hex
@@ -188,8 +198,9 @@ def start_flash_sale(product_id, count, quantity=1, rate=0, run_id=None, *, drai
     with ExitStack() as stack:
         dbs = [stack.enter_context(m.get_connection()) for m in (inventory, payment, notification, stock_view)]
         db = dbs[0]
-        lag_reader = LagReader()
-        stack.callback(lag_reader.close)
+        lag_reader = DashboardSamples() if dashboard_samples else LagReader()
+        if not dashboard_samples:
+            stack.callback(lag_reader.close)
         delivery = Delivery()
         pool = stack.enter_context(ThreadPoolExecutor(max_workers=1))
         base = _claim(db, cfg)
@@ -214,7 +225,7 @@ def start_flash_sale(product_id, count, quantity=1, rate=0, run_id=None, *, drai
                 sent, processed = counters["sent"], inv["processed"]
                 lag = kafka["consumer_lag"]
                 if lag is not None:
-                    peak = max(peak or 0, lag)
+                    peak = lag if peak is None else max(peak, lag)
                 status = "DRAINING" if result else "RUNNING"
                 failure = None
                 drain = (now - end).total_seconds() if end else None
@@ -231,6 +242,7 @@ def start_flash_sale(product_id, count, quantity=1, rate=0, run_id=None, *, drai
                     status = "FAILED"
                 done = status in FINAL
                 sample = dict(**base, **counters, **kafka, status=status, inventory=inv,
+                              ack_by_partition=parts,
                               processed=processed, pending_orders=pending(sent, processed, counters["unconfirmed"]),
                               producer_rate=round((sent-previous[1])/duration, 2),
                               consumer_rate=round((processed-previous[2])/duration, 2),
@@ -287,6 +299,7 @@ def main():
     start.add_argument("--quantity", type=int, default=1)
     start.add_argument("--run-id")
     start.add_argument("--drain-timeout", type=float, default=3600)
+    start.add_argument("--dashboard-samples", action="store_true", help=argparse.SUPPRESS)
     for cmd in ("watch", "stop", "status", "result"):
         p = commands.add_parser(cmd)
         p.add_argument("--run-id", required=True)

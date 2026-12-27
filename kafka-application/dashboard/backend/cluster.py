@@ -1,7 +1,9 @@
 """One metadata stream and one slower quorum probe per dashboard process."""
 from collections import deque
 from datetime import datetime, timezone
+import itertools
 import json
+import logging
 import re
 import subprocess
 import threading
@@ -27,6 +29,14 @@ previous = None
 last = 0
 stop = threading.Event()
 services = None
+sequence = itertools.count(time.time_ns() // 1_000_000)
+logger = logging.getLogger(__name__)
+replay_groups = deque(maxlen=4)
+replay_lock = threading.Lock()
+interval = 1.0
+connected = False
+last_sample = None
+presentation = {}
 
 
 def utc():
@@ -45,11 +55,11 @@ def configure():
             expected[int(data["KAFKA_NODE_ID"])] = service
             cluster_id = data["CLUSTER_ID"]
     elif REMOTE_CLUSTER:
-        expected.update({i:"broker"+str(i) for i in (1,2,3)})
+        expected.update({int(name.removeprefix("broker")): name for name in control.ALL})
         cluster_id=lab.option("KAFKA_CLUSTER_ID")
     elif "broker" in app:
         expected[int(app["broker"]["environment"]["KAFKA_NODE_ID"])] = "broker"
-    settings = dict(prefix=env["CDC_TOPIC_PREFIX"], group=env["GROUP_CDC_ADAPTER"])
+    settings = dict(prefix=env["CDC_TOPIC_PREFIX"], group=env["GROUP_CDC_ADAPTER"], bootstrap=bootstrap)
     if "inventory-streams" in app:
         streams=app["inventory-streams"]["environment"]
         settings.update(view=streams["STOCK_VIEW_CDC_TOPIC_PREFIX"]+".levels",
@@ -58,8 +68,8 @@ def configure():
     return json.dumps(settings)
 
 
-def record(kind, key, description):
-    events.appendleft(dict(at=utc(), kind=kind, target=key, detail=description))
+def record(kind, key, description, at=None):
+    events.appendleft(dict(at=at or utc(), kind=kind, target=key, detail=description))
 
 
 def control_reason(verified):
@@ -79,8 +89,8 @@ def control_reason(verified):
 
 
 def update(data):
-    global previous, snapshot, last
-    now = utc()
+    global previous, snapshot, last, connected, last_sample
+    now = data.get("sampled_at") or utc()
     hosts = {int(i): h for i,h in data["hosts"].items()}
     rows = data["rows"]
     controller = quorum.get("controller")
@@ -89,28 +99,36 @@ def update(data):
     verified=bool(cluster_id and cluster_id==data.get("cluster_id"))
     reason=control_reason(verified)
     allowed=not reason
-    if previous:
+    prior = previous if previous and previous.get("cluster_id")==data.get("cluster_id") else None
+    if previous and prior is None:
+        events.clear()
+    if prior:
         for i in hosts.keys() ^ previous["hosts"].keys():
             up = i in hosts
             record("BROKER_ONLINE" if up else "BROKER_OFFLINE", f"B{i}",
-                   "Có trong metadata" if up else "Rời danh sách broker")
+                   "Có trong metadata" if up else "Rời danh sách broker", now)
         for key, field, old, new in changes(previous, data):
             desc = f"{old} → {new}"
             if field == "leader":
-                record("LEADER_CHANGED",key,desc)
+                record("LEADER_CHANGED",key,desc,now)
+                rows[key]["leader_before"] = old
             else:
                 if set(old)-set(new):
-                    record("ISR_SHRINK",key,desc)
+                    record("ISR_SHRINK",key,desc,now)
                 if set(new)-set(old):
-                    record("ISR_EXPAND",key,desc)
+                    record("ISR_EXPAND",key,desc,now)
                     for i in set(new)-set(old):
-                        record("REPLICA_RECOVERED",key,f"B{i} trở lại ISR")
+                        record("REPLICA_RECOVERED",key,f"B{i} trở lại ISR",now)
         if controller is not None and previous["controller"] not in (controller,None):
-            record("CONTROLLER_CHANGED","KRaft",f"{previous['controller']} → {controller}")
-    previous = dict(rows=rows,hosts=hosts,controller=controller if controller is not None else
-                    (previous or {}).get("controller"))
+            record("CONTROLLER_CHANGED","KRaft",f"{previous['controller']} → {controller}",now)
+        for key, row in rows.items():
+            if "leader_before" not in row and "leader_before" in prior["rows"].get(key, {}):
+                row["leader_before"] = prior["rows"][key]["leader_before"]
+    previous = dict(rows=rows,hosts=hosts,cluster_id=data.get("cluster_id"),
+                    controller=controller if controller is not None else (prior or {}).get("controller"))
     brokers = []
-    for i in sorted(expected.keys() | hosts.keys()):
+    replica_ids = {i for p in rows.values() for i in p["replicas"]}
+    for i in sorted(expected.keys() | hosts.keys() | replica_ids):
         held = [p for p in rows.values() if i in p["replicas"]]
         out = sum(i not in p["isr"] for p in held)
         leaders = sum(p["leader"] == i for p in held)
@@ -130,17 +148,21 @@ def update(data):
     status = ("CRITICAL" if offline or any(p["status"]=="CRITICAL" for p in parts) else
               "UNKNOWN" if data["missing"] or any(p["minimum"] is None for p in parts) else
               "DEGRADED" if urp or len(hosts)<len(expected) else "ONLINE")
-    snapshot = dict(data, status=status, brokers=brokers, partitions=parts, events=list(events),
-                    active=len(hosts), expected=len(expected), urp=urp, offline=offline,
+    snapshot = dict(data, snapshot_id=next(sequence), sampled_at=now, sample_interval_seconds=interval,
+                    status=status, brokers=brokers, partitions=parts, events=list(events),
+                    active=len(hosts), expected=len(brokers), urp=urp, offline=offline,
                     controller=controller, observed=now, local=LOCAL and verified,
                     target=lab.TARGET,control_available=allowed,control_reason=reason)
     last = time.monotonic()
+    last_sample = snapshot
+    connected = True
 
 
 def unavailable():
-    global snapshot
-    if snapshot.get("observed") or not events:
+    global snapshot, connected
+    if connected or not events:
         record("METADATA_UNAVAILABLE","Kafka","Chưa đọc được metadata")
+    connected = False
     snapshot = dict(status="UNKNOWN", brokers=[dict(id=i,host=h,status="UNKNOWN",
                     container=containers.get(h)) for i,h in expected.copy().items()],
                     expected=len(expected), partitions=[], events=list(events),control_available=False,
@@ -148,24 +170,55 @@ def unavailable():
 
 
 def current():
-    if snapshot.get("observed") and time.monotonic()-last > 9:
-        unavailable()
+    if snapshot.get("observed") and time.monotonic()-last > stale_after():
+        return dict(status="UNKNOWN", brokers=[], partitions=[], events=list(events), control_available=False,
+                    control_reason="Metadata Kafka đã quá hạn.")
+    if snapshot.get("control_available") and (datetime.now(timezone.utc) -
+            datetime.fromisoformat(snapshot["sampled_at"])).total_seconds() > 9:
+        return dict(snapshot, control_available=False, control_reason="Metadata quá hạn để điều khiển broker.")
     return snapshot
 
 
+def stale_after():
+    return max(5, 3 * interval)
+
+
+def live():
+    return dict(snapshot=last_sample, connected=connected, stale_after_seconds=stale_after(), **presentation)
+
+
+def watch_replay(group):
+    with replay_lock:
+        if group in replay_groups:
+            replay_groups.remove(group)
+        replay_groups.append(group)
+
+
 def monitor():
-    code = (b.ROOT/"monitoring/stream.py").read_text(encoding="utf8")
+    global interval
+    presentation.update(kafbat_url=lab.option("KAFBAT_UI_URL", "http://localhost:8080"),
+                        kafbat_cluster=lab.option("KAFBAT_CLUSTER_NAME", "nt132-cluster-local" if LOCAL else "nt132-kafka"))
+    try:
+        interval = float(lab.option("KAFKA_MONITOR_INTERVAL_SECONDS", "1"))
+        if not 0.25 <= interval <= 60:
+            raise ValueError()
+    except ValueError:
+        logger.warning("Invalid KAFKA_MONITOR_INTERVAL_SECONDS, using 1 second")
+        interval = 1.0
     while not stop.is_set():
         try:
             settings = configure()
             active = b.call(b.DC+["ps","--status","running","--services"],timeout=10).split()
             service = next(s for s in ("inventory","payment","stock-view","notification") if s in active)
-            args = b.DC+["exec","-T",service,"python","-Bu","-c",code,settings]
+            args = b.DC+["exec","-T",service,"python","-Bu","-m","monitoring.stream",settings]
             with subprocess.Popen(args,cwd=b.ROOT,env=b.ENV,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL,text=True,encoding="utf8") as proc:
                 try:
                     while not stop.is_set():
-                        proc.stdin.write("\n")
+                        started = time.monotonic()
+                        with replay_lock:
+                            groups = list(replay_groups)
+                        proc.stdin.write(json.dumps(groups)+"\n")
                         proc.stdin.flush()
                         line = proc.stdout.readline()
                         if not line:
@@ -175,13 +228,36 @@ def monitor():
                             unavailable()
                         else:
                             update(data)
-                        stop.wait(1.25)
+                        stop.wait(max(0, interval - (time.monotonic() - started)))
                 finally:
                     proc.terminate()
-        except Exception:
-            pass
+        except Exception as error:
+            logger.debug("Kafka monitor unavailable: %s", type(error).__name__)
         unavailable()
         stop.wait(3)
+
+
+def sale_samples(proc):
+    """Supply the worker with cached Kafka observations over its existing Compose job."""
+    for line in proc.stdout:
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if message.get("request") != "kafka_snapshot":
+            yield message
+            continue
+        data = current()
+        group = data.get("group_offsets", {}).get(data.get("group_ids", {}).get("inventory"), {})
+        orders = data.get("names", {}).get("orders")
+        sample = dict(snapshot_id=data.get("snapshot_id"), sampled_at=data.get("sampled_at"),
+                      state=group.get("state"), topic=orders, consumer_lag=group.get("topic_lag", {}).get(orders),
+                      partitions=[r for r in group.get("partitions", []) if r["topic"] == orders])
+        try:
+            proc.stdin.write(json.dumps(sample)+"\n")
+            proc.stdin.flush()
+        except (OSError, ValueError):
+            # An interrupted worker can close stdin before writing its final result.
+            continue
 
 
 def poll_services():

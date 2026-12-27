@@ -2,6 +2,8 @@
 
 **Lần đầu chạy trên Windows, làm mục 1 và 2.** Từ lần thứ hai, chỉ cần mục 2. Muốn dùng hệ thống Azure của nhóm, chuyển thẳng đến mục 4.
 
+Xem cách đọc lag, đối chiếu Kafbat và trình diễn năm Use Case trong [hướng dẫn Kafka Live Monitor](docs/KAFKA_LIVE_MONITOR.md).
+
 | Bạn muốn làm gì? | Mở ở đâu? | Cần bật gì? |
 |---|---|---|
 | Chạy và sửa code cá nhân | Git Bash trên Windows | Docker Desktop |

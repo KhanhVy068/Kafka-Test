@@ -8,6 +8,7 @@ from confluent_kafka.admin import AdminClient, OffsetSpec
 from config.kafka_config import BOOTSTRAP_SERVERS, GROUP_INVENTORY
 from config.topics import TOPIC_ORDERS
 from load_testing.flash_sale import order_prefix
+from monitoring.offsets import lag as calculate_lag
 
 
 class Delivery:
@@ -26,6 +27,7 @@ class Delivery:
         with self.lock:
             c = self.events
             return dict(attempted=c["submitted"] + c["immediate_failures"],
+                        submitted=c["submitted"],
                         sent=c["acknowledged"],
                         send_failed=c["delivery_failures"] + c["immediate_failures"],
                         unconfirmed=c["submitted"] - c["acknowledged"] - c["delivery_failures"],
@@ -37,15 +39,23 @@ def partition_stats(bounds, commits, owners, sent, state):
     for p in sorted(set(bounds) | set(sent)):
         low, high = bounds.get(p, (None, None))
         offset = commits.get(p)
-        lag = None
         if offset is not None and offset < 0:
             offset = None
-        if None not in (low, high, offset) and low <= offset <= high:
-            lag = high - offset
         rows.append(dict(partition=p, committed_offset=offset, log_end_offset=high,
-                         low_offset=low, lag=lag, consumer_id=owners.get(p), sent=sent.get(p, 0)))
+                         low_offset=low, lag=calculate_lag(low, high, offset),
+                         consumer_id=owners.get(p), sent=sent.get(p, 0)))
     total = sum(r["lag"] for r in rows) if rows and all(r["lag"] is not None for r in rows) else None
     return dict(group_state=state, consumer_lag=total, partitions=rows)
+
+
+def dashboard_partition_stats(sample, sent):
+    rows = sample["partitions"]
+    bounds = {r["partition"]: (r["log_start_offset"], r["log_end_offset"]) for r in rows}
+    commits = {r["partition"]: r["committed_offset"] for r in rows}
+    owners = {r["partition"]: r["consumer_id"] for r in rows}
+    result = partition_stats(bounds, commits, owners, sent, sample["state"] or "UNKNOWN")
+    return dict(result, consumer_lag=sample["consumer_lag"], kafka_snapshot_id=sample["snapshot_id"],
+                kafka_sampled_at=sample["sampled_at"], kafka_topic=sample["topic"])
 
 
 def get_partition_lag(sent=None, admin=None):

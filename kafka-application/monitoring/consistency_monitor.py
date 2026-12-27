@@ -14,7 +14,8 @@ topics = {
     env["CDC_TOPIC_PREFIX"]+".products": "inventory",
     env["STOCK_VIEW_CDC_TOPIC_PREFIX"]+".levels": "stock_view",
     env["TOPIC_CONSISTENCY"]: "consistency",
-    env["TOPIC_DISCREPANCIES"]: "alerts"
+    env["TOPIC_DISCREPANCIES"]: "alerts",
+    env.get("TOPIC_INVENTORY_UPDATED", "inventory.updated"): "updated",
 }
 os.environ.update(PGCONNECT_TIMEOUT="3",PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=3000")
 
@@ -74,7 +75,12 @@ def observe():
                         kind=topics[m.topic()]
                         value=json.loads(m.value()) if m.value() else None
                         key=m.key().decode()
-                        product=json.loads(key)["product_id"] if kind in ("inventory","stock_view") else key
+                        if kind in ("inventory", "stock_view"):
+                            product = json.loads(key)["product_id"]
+                        elif kind == "updated":
+                            product = value["data"]["product_id"]
+                        else:
+                            product = key
                         if value is not None and not isinstance(value,dict):
                             raise ValueError()
                         if value:
