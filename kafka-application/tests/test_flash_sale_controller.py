@@ -26,7 +26,7 @@ class ControllerTests(unittest.TestCase):
         msg.partition.return_value = 3
         delivery.record("acknowledged", msg)
         counts, sent = delivery.read()
-        self.assertEqual(counts, dict(attempted=4, sent=1, unconfirmed=1, send_failed=2, flushing=False))
+        self.assertEqual(counts, dict(attempted=4, submitted=3, sent=1, unconfirmed=1, send_failed=2, flushing=False))
         self.assertEqual(sent, {3: 1})
         self.assertIsNone(pending(1, 0, 1))
         self.assertIsNone(pending(1, 2, 0))

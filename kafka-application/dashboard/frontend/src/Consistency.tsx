@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react"
 import { CheckCircle2, AlertTriangle } from "lucide-react"
-import { Alert, when, fmt, live, useData, post, arr } from "./shared"
+import { Alert, Badge, Table, when, fmt, live, useData, post, arr } from "./shared"
+import { useFrozenValue, useMonitor } from "./LiveMonitor"
 
 // These exports are also used by the overview page.
 function Tag({v}:any){
@@ -26,7 +27,8 @@ export function Pipeline({d}:any){
 }
 export function OverviewPipeline(){
  const q=useData("uc01/pipeline",4000)
- return <><Alert v={q.e}/><Pipeline d={q.d}/></>
+ const data=useFrozenValue(q.d,"overview-uc01")
+ return <><Alert v={q.e}/><Pipeline d={data}/></>
 }
 
 type Verdict = "Đồng bộ" | "Sai lệch" | null
@@ -110,7 +112,10 @@ async function updateInventory(id: string, version: number, stock: number) {
 }
 
 export function Consistency() {
-  const feed = live("uc01")
+  const m = useMonitor()
+  const ws = live("uc01")
+  const rest = useData(ws ? "" : "uc01/status", 1500)
+  const feed = useFrozenValue(ws || rest.d,"uc01")
   const d: any = feed || {}
   const [selected, select] = useState("")
   const [input, setInput] = useState("")
@@ -134,10 +139,10 @@ export function Consistency() {
   const x = stockOf(current), y = stockOf(d.stock_view?.[pid])
   const n = Number(input)
   const valid = /^\d+$/.test(input) && Number.isSafeInteger(n) && n >= 0 && n <= 2147483647
-  const blocked = !enabled || locked || stale || !!busy || !!waiting || !!pending
+  const blocked = !enabled || locked || stale || !!busy || !!waiting || !!pending || !!m.held
   const canSave = !blocked && valid && !!current && current.is_active !== false &&
     Number.isSafeInteger(current.version) && x !== n
-  const statusFor = (id:string) => stale || pending?.id === id ? null : verdict(d,id)
+  const statusFor = (id:string) => stale && !m.held || pending?.id === id ? null : verdict(d,id)
   const status = statusFor(pid)
   const [serviceEvents, setServiceEvents] = useState<Entry[]>([])
   const lastState = React.useRef("")
@@ -153,16 +158,20 @@ export function Consistency() {
   }, [on,off,d.observed])
   const rows = [...eventRows(d,pid),...serviceEvents]
     .sort((a,b)=>new Date(b.at).getTime()-new Date(a.at).getTime()).slice(0,20)
+  const kafkaEvents = [...arr(d.cdc),...arr(d.recent),...arr(d.alerts)]
+    .filter(r=>r.product_id===pid).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,25)
+  const alert = arr(d.alerts).filter(r=>r.product_id===pid && r.value?.status==="INCONSISTENT").at(-1)
+  const names = m.sample?.names
 
   useEffect(()=>{
     if (pid && selected !== pid) { select(pid); setInput("") }
   },[pid,selected])
   useEffect(()=>{
-    if (!feed) return
+    if (!feed || m.held) return
     setStale(false)
     const timer = window.setTimeout(()=>setStale(true),30000)
     return ()=>window.clearTimeout(timer)
-  },[feed])
+  },[feed,m.held])
   useEffect(()=>{
     if (!waiting) return
     if ((waiting==="RUNNING" && on) || (waiting==="STOPPED" && off)) {
@@ -247,6 +256,17 @@ export function Consistency() {
         </button>
       </section>
     </div>
+    <section className="monitor-panel">
+      <header><h2>Luồng kiểm tra tồn kho</h2>
+        <Badge v={status==="Đồng bộ"?"CONSISTENT":status==="Sai lệch"?"STOCK_MISMATCH":"—"}/></header>
+      <div className="flow"><b>Inventory Database</b><span>→ Debezium CDC</span>
+        <span>→ {names?.cdc_inventory ?? d.names?.inventory ?? "—"}</span><span>→ Kafka Streams</span>
+        <span>← {names?.view ?? d.names?.stock_view ?? "—"} (Stock View)</span></div>
+      <div className="flow"><b>{names?.updated ?? d.names?.updated ?? "—"}</b><span>→ Stock View</span>
+        <span>· Kết quả {names?.consistency ?? "—"}</span><span>· Cảnh báo {names?.alerts ?? "—"}</span></div>
+      <small>Ngưỡng cảnh báo {d.streams?.threshold_ms != null ? fmt(d.streams.threshold_ms/1000)+" s" : "—"}
+        {" · Phát hiện sai lệch "}{when(alert?.value?.detected_at ?? alert?.value?.timestamp ?? alert?.at)}</small>
+    </section>
     <Alert v={error || (locked ? "Có phiên UC01 đang chạy. Hãy kết thúc phiên đó trước khi thao tác."
       : stale ? "Mất cập nhật từ WebSocket. Hãy kiểm tra kết nối."
       : !d.fresh || d.streams?.ready===false ? "Chưa có dữ liệu mới từ Kafka Streams." : "")}/>
@@ -282,6 +302,14 @@ export function Consistency() {
     </section>
     <section>
       <h2>Nhật ký CDC và Kafka Streams {pid && <small>· {pid}</small>}</h2>
+      <Table cols={["Topic","Partition","Offset","Tồn trước","Tồn sau","Trạng thái / sự kiện","Thời gian"]}
+        rows={kafkaEvents.map(r=>{
+          const event=r.value?.payload??r.value
+          const change=r.kind==="updated"?event?.data:event
+          return [r.topic,r.partition,r.offset,stockOf(change?.before)??change?.stock_before??null,
+            stockOf(change?.after)??change?.stock_after??change?.inventory_stock??null,
+            event?.status==="INCONSISTENT"?"STOCK_MISMATCH":event?.status??event?.event_type??event?.op,when(r.at)]
+        })}/>
       <div className="uc01-scroll uc01-log">
         <table>
           <thead><tr><th>Thời gian</th><th>Nguồn</th><th>Nội dung</th></tr></thead>

@@ -1,5 +1,7 @@
 """Offline regression checks. No live Kafka or Docker."""
 import unittest
+import io
+import json
 from collections import deque
 from unittest.mock import patch
 from fastapi.testclient import TestClient
@@ -15,7 +17,8 @@ def metadata(ids=(7,9,12), leader=9):
 class MonitorTests(unittest.TestCase):
     def setUp(self):
         ctx=patch.multiple(c,events=deque(),expected={7:"a",9:"b",12:"c"},previous=None,
-                           snapshot={},last=0,quorum={"controller":7},LOCAL=True,cluster_id="lab")
+                           snapshot={},last=0,quorum={"controller":7},LOCAL=True,cluster_id="lab",
+                           last_sample=None,connected=False)
         ctx.start()
         self.addCleanup(ctx.stop)
 
@@ -27,6 +30,8 @@ class MonitorTests(unittest.TestCase):
         c.update(metadata((7,12),12))
         self.assertCountEqual([e["kind"] for e in c.events],["BROKER_OFFLINE","ISR_SHRINK","LEADER_CHANGED"])
         self.assertEqual(c.snapshot["status"],"DEGRADED")
+        self.assertEqual(c.snapshot["partitions"][0]["leader_before"],9)
+        self.assertEqual(c.snapshot["urp"],1)
         c.quorum={"controller":12}
         c.update(metadata(leader=12))
         self.assertEqual(c.snapshot["status"],"ONLINE")
@@ -66,3 +71,29 @@ class MonitorTests(unittest.TestCase):
         c.update(metadata())
         with client.websocket_connect("/ws/cluster") as ws:
             self.assertEqual(ws.receive_json()["data"]["active"],3)
+
+    def test_monitor_rest_websocket_and_retained_snapshot(self):
+        c.update(metadata())
+        client=TestClient(app)
+        self.addCleanup(client.close)
+        sample=client.get("/api/v1/monitor").json()
+        with client.websocket_connect("/ws/monitor") as ws:
+            self.assertEqual(ws.receive_json()["data"],sample)
+        c.update(metadata())
+        self.assertGreater(c.live()["snapshot"]["snapshot_id"],sample["snapshot"]["snapshot_id"])
+        c.unavailable()
+        self.assertFalse(c.live()["connected"])
+        self.assertTrue(c.live()["snapshot"]["sampled_at"])
+        self.assertFalse(f.healthy(c.current()))
+
+    def test_sale_worker_reuses_snapshot(self):
+        data=metadata()
+        data.update(names={"orders":"orders"},group_ids={"inventory":"inv"},group_offsets={
+            "inv":{"state":"STABLE","topic_lag":{"orders":4},"partitions":[{"topic":"orders","partition":0}]}})
+        c.update(data)
+        proc=type("Process", (), {})()
+        proc.stdin=io.StringIO()
+        proc.stdout=io.StringIO('{"request":"kafka_snapshot"}\n{"status":"RUNNING"}\n')
+        self.assertEqual(list(c.sale_samples(proc)),[{"status":"RUNNING"}])
+        self.assertEqual(json.loads(proc.stdin.getvalue())["snapshot_id"],c.snapshot["snapshot_id"])
+        self.assertEqual(json.loads(proc.stdin.getvalue())["consumer_lag"],4)

@@ -1,6 +1,7 @@
 import React,{useState} from "react"
 import {BarChart,Bar,LineChart,Line,ReferenceLine,ResponsiveContainer,Tooltip,Legend,XAxis,YAxis,CartesianGrid} from "recharts"
-import {Badge,Table,arr,fmt,when,live} from "./shared"
+import {Badge,Table,arr,fmt,when} from "./shared"
+import {useMonitor} from "./LiveMonitor"
 
 const notes = {
   Leader:"Broker xử lý đọc và ghi cho partition",
@@ -37,6 +38,9 @@ export function Notice({c}:any){
     <small>{when(c?.observed)}</small></div>
 }
 export function Cards({c,topic,selected}:any){
+  const recent = (partition: string) => c?.events?.find((event) =>
+    event.target === partition && event.kind === "LEADER_CHANGED" &&
+    Math.abs(Date.parse(c.sampled_at) - Date.parse(event.at)) < 4000);
   return <div className="nodes">{arr(c?.brokers).map(b=>
     <section className={"node "+b.status} key={b.id}>
       <header><h2>Broker {b.id}</h2><Badge v={b.status}/></header>
@@ -44,15 +48,17 @@ export function Cards({c,topic,selected}:any){
       <small>Container · {b.container??"UNKNOWN"}</small>
       <Metrics items={[["Leader",b.leaders],["Follower",b.followers],["Replica",b.replicas],["Ngoài ISR",b.out]]}/>
       {topic&&arr(c.partitions).filter(p=>p.topic===topic&&p.replicas.includes(b.id)).map(p=>
-        <div key={p.partition} className={"role "+(b.status==="OFFLINE"?"bad":!p.isr.includes(b.id)?"warn":p.leader===b.id?"lead":"follow")}>
+        <div key={p.partition} className={"role "+(b.status==="OFFLINE"?"bad":!p.isr.includes(b.id)?"warn":p.leader===b.id?"lead":"follow")+
+          (p.leader===b.id&&recent(p.topic+":"+p.partition)?" leader-change":"")}>
         P{p.partition} · {b.status==="OFFLINE"?"Không khả dụng":p.leader===b.id?"Leader":"Follower"}
-        {b.status!=="OFFLINE"&&!p.isr.includes(b.id)?" · ngoài ISR":""}
+        {p.isr.includes(b.id)?" · trong ISR":b.status==="OFFLINE"?" · ngoài ISR":" · ngoài ISR / đang đồng bộ"}
         {p.partition===selected?" ◀":""}</div>)}
       <small>{when(c.observed)}</small>
     </section>)}</div>
 }
 export function Cluster(){
-  const c=live("cluster"), [topic,T]=useState(""),[node,N]=useState("")
+  const m=useMonitor(), c=m.sample, [topic,T]=useState(""),[node,N]=useState("")
+  const shown=(m.demo&&m.scope.topic)||topic;
   const parts=arr(c?.partitions), groups=Object.values(c?.groups||{})
   return <>
     <Notice c={c}/>
@@ -65,14 +71,14 @@ export function Cluster(){
         <Table cols={["Consumer Group","Trạng thái"]} rows={Object.entries(c?.groups||{})}/>
         {Object.entries(notes).map(([k,v])=><small key={k}>{k} · {v}</small>)}</details>
     </section>
-    <Cards c={c}/>
+    <Cards c={c} topic={shown}/>
     <section><header><h2>Phân bổ partition</h2><div className="row">
       <select aria-label="Topic" value={topic} onChange={e=>T(e.target.value)}><option value="">Mọi topic</option>
       {[...new Set(parts.map(p=>p.topic))].map(t=><option key={t}>{t}</option>)}</select>
       <select aria-label="Broker" value={node} onChange={e=>N(e.target.value)}><option value="">Mọi broker</option>
       {arr(c?.brokers).map(b=><option value={b.id} key={b.id}>Broker {b.id}</option>)}</select></div></header>
       <Table cols={["Topic","Partition","Leader","Followers","Replicas","ISR","RF","Min ISR","Trạng thái"]}
-        rows={parts.filter(p=>(!topic||p.topic===topic)&&(!node||p.replicas.includes(+node))).sort((a,b)=>a.topic.localeCompare(b.topic)||a.partition-b.partition)
+        rows={parts.filter(p=>(!shown||p.topic===shown)&&(!node||p.replicas.includes(+node))).sort((a,b)=>a.topic.localeCompare(b.topic)||a.partition-b.partition)
         .map(p=>[p.topic,"P"+p.partition,<span className="tag lead" title={notes.Leader}>{broker(p.leader)}</span>,<span className="tag follow">{list(p.followers)}</span>,list(p.replicas),<b title={notes.ISR}>{list(p.isr)}</b>,<b title={notes.RF}>{p.rf}</b>,p.minimum,<Badge v={p.status}/>])}/>
     </section>
     <Plot title="Số replica demo theo broker" bars x="host" data={arr(c?.brokers)} keys={{leaders:"Leader",followers:"Follower",replicas:"Tổng replica"}}/>

@@ -174,6 +174,7 @@ services:
       STOCK_VIEW_DB_PASSWORD: ${STOCK_VIEW_DB_PASSWORD:?required}
       GROUP_INVENTORY: ${GROUP_INVENTORY:-inventory-group}
       TOPIC_ORDERS: ${TOPIC_ORDERS:-orders.created}
+      TOPIC_INVENTORY_UPDATED: ${TOPIC_INVENTORY_UPDATED:-inventory.updated}
       PGCONNECT_TIMEOUT: "5"
       PGOPTIONS: "-c statement_timeout=10000"
       UC02_PROJECT: ${COMPOSE_PROJECT_NAME}

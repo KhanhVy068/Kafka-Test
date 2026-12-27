@@ -177,11 +177,10 @@ class Session(Trial):
 
     def consume(self):
         with (self.folder/"sale.jsonl").open("w",encoding="utf8") as out:
-            for line in self.worker.stdout:
-                if line.startswith("{"):
-                    out.write(line)
-                    out.flush()
-                    self.sale = json.loads(line)
+            for sample in cluster.sale_samples(self.worker):
+                out.write(json.dumps(sample)+"\n")
+                out.flush()
+                self.sale = sample
 
     def sample(self):
         c = cluster.current()
@@ -189,10 +188,14 @@ class Session(Trial):
         a = self.sale
         point = {k:a.get(k) for k in ("sent","processed","producer_rate","consumer_rate","consumer_lag",
                                       "sampled_at","attempted","pending_orders","unconfirmed","peak_lag")}
+        topic_parts = [row for row in c["partitions"] if row["topic"] == self.key.rsplit(":", 1)[0]]
         point.update(elapsed_seconds=round(time.monotonic()-self.started,2),active=c.get("active"),
-                     urp=c.get("urp"),leader=p and p["leader"],isr=len(p["isr"]) if p else None,
-                     target_sent=next((x["sent"] for x in a.get("partitions",[])
-                                       if x["partition"]==self.opt.partition),None))
+                     urp=c.get("urp"),
+                     topic_urp=sum(len(row["isr"]) < row["rf"] for row in topic_parts) if topic_parts else None,
+                     leader=p and p["leader"],isr=len(p["isr"]) if p else None,
+                     target_sent=(a["ack_by_partition"].get(str(self.opt.partition),0)
+                                  if "ack_by_partition" in a else next((x["sent"] for x in a.get("partitions",[])
+                                      if x["partition"]==self.opt.partition),None)))
         self.samples.append(point)
         self.event("sample",phase=self.summary["stage"],point=point)
         return c,p,point
@@ -229,10 +232,14 @@ class Session(Trial):
                     while time.monotonic()<until and not self.cancel.is_set():
                         c,p,point = self.sample()
                         if p and node not in set(map(int,c["hosts"])):
+                            if "offline_observed_at" not in s:
+                                self.mark("offline_observed")
                             if p["leader"] is not None and p["leader"]!=s["old_leader"] and "new_leader" not in s:
                                 s.update(new_leader=p["leader"],stop_to_observed_switch_s=round(time.monotonic()-begin,3))
                                 self.mark("switch")
                             if node not in p["isr"] and len(p["isr"])<p["rf"]:
+                                if not s.get("shrink"):
+                                    self.mark("shrink")
                                 s["shrink"]=True
                                 if p["minimum"] and p["leader"] in p["isr"] and len(p["isr"])>=p["minimum"]:
                                     if "during" not in s["snapshots"]:
@@ -275,7 +282,7 @@ class Session(Trial):
             args=b.sale_command("--product",self.product,"--count",str(o.count),
                           "--quantity",str(o.quantity),"--rate",str(o.rate),"--run-id",self.run,
                           "--drain-timeout","180")
-            self.worker=subprocess.Popen(args,cwd=b.ROOT,env=b.ENV,stdout=subprocess.PIPE,
+            self.worker=subprocess.Popen(args,cwd=b.ROOT,env=b.ENV,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,text=True,encoding="utf8")
             reader=Thread(target=self.consume,daemon=True)
             reader.start()

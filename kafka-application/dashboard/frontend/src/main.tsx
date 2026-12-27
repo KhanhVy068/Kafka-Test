@@ -45,13 +45,17 @@ const pages = [
 ];
 const icons = [LayoutGrid, Database, Zap, Network, History, Share2];
 import {fmt,when,arr,enc,api,post,useData,live,job,Alert,Badge,Raw,Grid,Table} from "./shared"
-import {Cluster,Notice,Plot,broker,list,ratio} from "./Cluster"
+import {Cluster,Notice,Plot,broker,ratio} from "./Cluster"
+import {MonitorProvider,MonitorControls,OffsetTable,useMonitor,useFrozenValue} from "./LiveMonitor"
+import {DistributionMonitor,ReplayMonitor} from "./ScenarioMonitors"
 function Services({ only = false }: { only?: boolean }) {
+  const m = useMonitor();
   const stream = live("services"),
     s = stream?.length ? stream : null,
     r = useData(s ? "" : "services", 8000),
     j = job();
-  const rows = arr(s || r.d).filter(
+  const data = useFrozenValue(s || r.d,"services");
+  const rows = arr(data).filter(
     (x) => !/^(cdc-register|db-init|topic-init|uc02)-/.test(x.name) && (!only || /^(inventory-\d+|notification-1|payment-1)$/.test(x.name)),
   );
   const active = rows.filter((x) => x.state === "running").length;
@@ -76,7 +80,7 @@ function Services({ only = false }: { only?: boolean }) {
               <Badge v={x.state} />,
               allowed ? (
                 <button
-                  disabled={j.busy}
+                  disabled={j.busy || !!m.held}
                   onClick={() => {
                     if (!on || confirm("Dừng " + x.name + " trong môi trường đang chọn?"))
                       j.run(async () => {
@@ -368,7 +372,10 @@ function saved(k: string, restore = true): [string, (v: string) => void] {
   ];
 }
 function Sale() {
-  const c=live("cluster")
+  const m = useMonitor(), c = m.sample;
+  const [selection, setSelection] = state("orders");
+  const [count, setCount] = state(50), [rate, setRate] = state(2);
+  const [product, setProduct] = state(""), [quantity, setQuantity] = state(1);
   const [id, I] = saved("fs"),
     [points, add] = state<any[]>([]),
     j = job(),
@@ -377,21 +384,43 @@ function Sale() {
   const feed = live(id ? "sales?run_id=" + enc(id) : ""),
     f = feed?.run_id === id && feed?.status !== "UNKNOWN" ? feed : null;
   const q = useData(id && !f ? "sales/" + enc(id) : "", 5000),
-    d = f || q.d || {},
-    finished = ["COMPLETED", "FAILED", "STOPPED"].includes(d.status);
+    current = f || (q.d?.run_id === id ? q.d : null) || {},
+    finished = ["COMPLETED", "FAILED", "STOPPED"].includes(current.status);
   const r = useData(finished && id ? "sales/" + enc(id) + "/result" : "");
+  const d = useFrozenValue(current, id);
   effect(() => {
     add([]);
   }, [id]);
   effect(() => {
-    if (d.sampled_at)
+    if (current.sampled_at)
       add((a) =>
-        [...a.filter((x) => x.sampled_at !== d.sampled_at), d].slice(-600),
+        [...a.filter((x) => x.sampled_at !== current.sampled_at), current].slice(-600),
       );
     if (finished) h.reload();
-  }, [d.sampled_at, d.status]);
-  const inv = d.inventory || {},
-    data = arr(r.d?.snapshots).length ? r.d.snapshots : points;
+  }, [current.sampled_at, current.status]);
+  const inv = d.inventory || {};
+  const data = useFrozenValue(r.d?.run_id === id && arr(r.d?.snapshots).length
+    ? r.d.snapshots : points.filter((row) => row.run_id === id), id);
+  const stock = arr(ps.d).find((p) => p.product_id === product)?.stock;
+  const validStock = stock == null || stock >= count * quantity;
+  const orders = c?.names.orders;
+  const topic = (m.demo && m.scope.topic) || c?.names[selection];
+  const group = (m.demo && m.scope.group) || c?.group_ids.inventory;
+  const kafkaHistory = m.visibleHistory.map((sample) => {
+    const elapsed_seconds = (Date.parse(sample.sampled_at) - Date.parse(m.visibleHistory[0].sampled_at)) / 1000;
+    const rows = sample.group_offsets[group ?? ""]?.partitions ?? [];
+    return { elapsed_seconds, ...Object.fromEntries(rows.filter((row) => !topic || topic === row.topic)
+      .map((row) => [row.topic + "/" + row.partition, row.consumer_lag])) };
+  });
+  const partitionKeys = Object.fromEntries((c?.group_offsets[group ?? ""]?.partitions ?? [])
+    .filter((row) => !topic || row.topic === topic)
+    .map((row) => [row.topic + "/" + row.partition, (topic ? "" : row.topic + " · ") + "P" + row.partition]));
+  const peak = data.reduce((best, row) => row.consumer_lag != null && (best == null || row.consumer_lag > best.consumer_lag) ? row : best, null);
+  const producerDone = data.find((row) => row.producer_ended_at);
+  const consumerDone = data.find((row) => row.inventory_ended_at);
+  const heldId = m.held?.snapshot_id;
+  const observedSale = heldId != null && d.kafka_snapshot_id > heldId ?
+    data.filter((row) => row.kafka_snapshot_id != null && row.kafka_snapshot_id <= heldId).at(-1) : d;
   function start(e) {
     e.preventDefault();
     const a = new FormData(e.currentTarget);
@@ -417,16 +446,16 @@ function Sale() {
           <form onSubmit={start}>
             <label>
               Sản phẩm
-              <select required name="pid">
+              <select required name="pid" value={product} onChange={(event) => setProduct(event.target.value)}>
                 {productOptions(arr(ps.d))}
               </select>
             </label>
             <div className="row">
-              {[
-                ["count", "Số đơn", 50, 10000],
-                ["qty", "SL / đơn", 1, 1000],
-                ["rate", "Đơn / giây", 2, 1000],
-              ].map(([k, l, n, m]) => (
+              {([
+                ["count", "Số đơn", count, setCount, 10000],
+                ["qty", "SL / đơn", quantity, setQuantity, 1000],
+                ["rate", "Đơn / giây", rate, setRate, 1000],
+              ] as const).map(([k, l, n, set, max]) => (
                 <label key={k}>
                   {l}
                   <input
@@ -434,17 +463,32 @@ function Sale() {
                     required
                     type="number"
                     min={1}
-                    max={m}
-                    defaultValue={n}
+                    max={max}
+                    value={n || ""}
+                    onChange={(e) => set(Number(e.target.value))}
                   />
                 </label>
               ))}
             </div>
+            <label>Preset
+              <select value="" onChange={(e) => {
+                if (!e.target.value) return;
+                const [orders, perSecond] = e.target.value.split("/").map(Number);
+                setCount(orders);
+                setRate(perSecond);
+              }}>
+                <option value="">Chọn để điền số đơn và tốc độ</option>
+                <option value="1000/50">Demo chậm · 1.000 đơn / 50 mỗi giây</option>
+                <option value="5000/100">Demo thuyết trình · 5.000 đơn / 100 mỗi giây</option>
+                <option value="5000/200">Demo tải lớn · 5.000 đơn / 200 mỗi giây</option>
+              </select>
+            </label>
+            {!validStock && <Alert v={`Cần ${fmt(count * quantity)} sản phẩm. Tồn hiện tại ${fmt(stock)}.`} />}
             <div className="row">
               <button
                 className="primary"
                 disabled={
-                  j.busy ||
+                  j.busy || !validStock || !!m.held ||
                   ["RUNNING", "STARTING", "DRAINING", "STOPPING"].includes(
                     d.status,
                   )
@@ -455,7 +499,7 @@ function Sale() {
               </button>
               <button
                 type="button"
-                disabled={j.busy || !["PENDING", "RUNNING"].includes(d.status)}
+                disabled={j.busy || !!m.held || !["PENDING", "RUNNING"].includes(d.status)}
                 onClick={() => j.run(() => post("sales/" + id + "/stop"))}
               >
                 <Square />
@@ -472,10 +516,9 @@ function Sale() {
           </header>
           <div className="row">
             {[
-              ["Đã thử",d.attempted],["Kafka ACK", d.sent],
+              ["Yêu cầu",d.target_orders],["Đã gửi",d.submitted],["Kafka ACK", d.sent],
               ["Đã xử lý", d.processed],
               ["Đang chờ", d.pending_orders],
-              ["Lag", d.consumer_lag],
             ].map(([k, v]) => (
               <label key={k}>
                 {k}
@@ -483,10 +526,9 @@ function Sale() {
               </label>
             ))}
           </div>
-          <progress max={100} value={d.producer_progress || 0} />
+          {d.producer_progress != null && <progress max={100} value={d.producer_progress} />}
           <small>
-            Tiến độ phát {fmt(d.producer_progress)}% · Lag cao nhất{" "}
-            {fmt(d.peak_lag)}
+            Tiến độ phát {fmt(d.producer_progress)}% · Mẫu phiên {when(d.sampled_at)}
           </small>
           <p>
             Giữ thành công <b>{fmt(inv.ever_reserved)}</b> · Từ chối{" "}
@@ -497,10 +539,21 @@ function Sale() {
         </section>
       </div>
       <Notice c={c}/>
+      <section className="monitor-panel">
+        <header><h2>Producer → {orders ?? "—"}</h2>
+          <select aria-label="Phạm vi Flash Sale" value={selection} onChange={(e) => setSelection(e.target.value)}>
+            <option value="orders">{orders ?? "Topic đơn hàng"}</option>
+            <option value="payments">{c?.names.payments ?? "Topic thanh toán"}</option>
+            <option value="all">Tổng {c?.group_ids.inventory ?? "Inventory"}</option>
+          </select>
+        </header>
+        <small>Peak Lag {fmt(d.peak_lag)} · {orders ?? "—"} trong {c?.group_ids.inventory ?? "—"}, lấy mẫu trong phiên. ACK và tồn kho tính riêng theo mã phiên.</small>
+      </section>
+      <OffsetTable title="Kafka Partition Live Monitor" group={group} topic={topic} sale={id && (!topic || topic === orders) ? observedSale : undefined} />
       <div className="plots">
         <section>
           <header>
-            <h2>Consumer lag theo giây</h2>
+            <h2>Lag trong phiên · {orders ?? "—"}</h2>
             <Badge v={f ? "WebSocket" : "REST"} />
           </header>
           {data.length ? (
@@ -530,20 +583,20 @@ function Sale() {
           )}
         </section>
         <Plot data={data} title="Đơn tích lũy" keys={{sent:"Kafka ACK",processed:"Inventory xử lý"}}/>
+        <Plot data={data} title="Tốc độ trong phiên · đơn/giây" keys={{producer_rate:"Producer ACK",consumer_rate:"Inventory xử lý"}}/>
         <Plot bars x="partition" data={arr(d.partitions)} title="ACK theo partition" keys={{sent:"Đã gửi"}}/>
-        <Plot bars x="partition" data={arr(d.partitions)} title="Lag theo partition" keys={{lag:"Consumer Lag"}}/>
+        <Plot data={kafkaHistory} title="Lag trực tiếp theo partition" keys={partitionKeys}/>
+        {data.length > 0 && <Plot title="Lag theo partition trong phiên · topic đơn hàng"
+          data={data.map((row) => ({elapsed_seconds:row.elapsed_seconds,
+            ...Object.fromEntries(arr(row.partitions).map((part) => ["p"+part.partition,part.lag]))}))}
+          keys={Object.fromEntries([...new Set(data.flatMap((row) => arr(row.partitions).map((part) => part.partition)))]
+            .map((partition) => ["p"+partition,"P"+partition]))} />}
       </div>
-      <section>
-        <h2>{c?.names?.orders} · Leader hiện tại</h2>
-        <small>ACK theo partition trong phiên. Vai trò broker phản ánh metadata hiện tại.</small>
-        <Table cols={["Partition","Leader","Followers","ISR","Đã gửi","Tỷ lệ","Lag","Consumer"]}
-          rows={arr(d.partitions).map(x=>{
-            const p=c?.rows?.[c.names?.orders+":"+x.partition]
-            return ["P"+x.partition,broker(p?.leader),list(p?.followers),ratio(p),x.sent,
-              d.sent?(100*x.sent/d.sent).toFixed(1)+"%":"—",x.lag,
-              <span className="owner" title={x.consumer_id}>{x.consumer_id||"—"}</span>]
-          })}/>
-      </section>
+      {data.length > 0 && <section><h2>Các mốc Flash Sale</h2>
+        <Table cols={["Mốc","Mẫu phiên","Mẫu Kafka","ACK","Đã xử lý","Đơn đang chờ","Lag topic đơn hàng"]}
+          rows={[["Trước khi phát", data[0]], ["Lag cao nhất", peak], ["Producer gửi xong", producerDone], ["Inventory xử lý xong", consumerDone]]
+            .map(([label, row]) => [label, when(row?.sampled_at), when(row?.kafka_sampled_at), row?.sent, row?.processed, row?.pending_orders, row?.consumer_lag])} />
+      </section>}
       <section>
         <header>
           <h2>Lịch sử phiên</h2>
@@ -677,7 +730,7 @@ const getRows = (d: any) =>
           d?.lines,
       );
 function Multi({ replay }: { replay: boolean }) {
-  const c=live("cluster"), topic=c?.names?.[replay?"updated":"payments"]
+  const m = useMonitor(), c=m.sample, topic=c?.names?.[replay?"updated":"payments"]
   const key = replay ? "rp" : "ds",
     base = replay ? "replay/sessions" : "distribution/orders";
   const [id, I] = saved(key, !replay),
@@ -688,8 +741,9 @@ function Multi({ replay }: { replay: boolean }) {
   const path = id ? base + "/" + enc(id) : "",
     r = useData(path),
     h = useData(path ? path + "/history" : ""),
-    d = !replay ? r.d || res : r.d?.session_id === id && (!res || r.d.timestamp >= res.timestamp)
+    value = !replay ? r.d || res : r.d?.session_id === id && (!res || r.d.timestamp >= res.timestamp)
       ? r.d : res;
+  const d = useFrozenValue(value, id);
   const phase = d?.phase;
   const armed = phase === "ARMED";
   const steps = [
@@ -742,6 +796,8 @@ function Multi({ replay }: { replay: boolean }) {
         <div className="row">{arr(c?.partitions).filter(x=>x.topic===topic).map(x=>
           <div key={x.partition} className="flow">P{x.partition} · Leader {broker(x.leader)} · ISR {ratio(x)} <Badge v={x.status}/></div>)}</div>
       </section>
+      {replay ? <ReplayMonitor session={d} sessionId={id} topic={topic} />
+        : <DistributionMonitor topic={topic} />}
       <Alert v={j.error || p.e || r.e || h.e} />
       <div className="split">
         <section>
@@ -774,7 +830,7 @@ function Multi({ replay }: { replay: boolean }) {
           <Cart
             replay={replay}
             ps={arr(p.d)}
-            busy={j.busy || !!reason}
+            busy={j.busy || !!reason || !!m.held}
             send={(body: any) => {
               if (!replay) run("", body, true);
               else if (armed) run("/" + enc(id) + "/orders", body);
@@ -797,7 +853,7 @@ function Multi({ replay }: { replay: boolean }) {
             {steps.map(([from, x, label], i) => (
               <button
                 className="step"
-                disabled={phase !== from || j.busy || !!conflict}
+                disabled={phase !== from || j.busy || !!conflict || !!m.held}
                 title={phase !== from ? "Cần hoàn thành bước trước" : undefined}
                 key={x}
                 onClick={() => run("/" + enc(id) + "/" + x)}
@@ -916,6 +972,7 @@ function Multi({ replay }: { replay: boolean }) {
   );
 }
 function App() {
+  const m = useMonitor();
   const page = () =>
       Math.min(5, Math.max(0, parseInt(location.hash.slice(1)) || 0)),
     [n, N] = state(page);
@@ -927,7 +984,7 @@ function App() {
     };
   }, []);
   return (
-    <>
+    <div className={`dashboard ${m.demo ? "demo-mode" : ""} ${m.demo && m.effects && !m.held ? "monitor-effects" : ""}`}>
       <aside>
         <div className="logo">
           <Network /> Kafka <em>Lab</em>
@@ -957,6 +1014,9 @@ function App() {
           </div>
           <Badge v={health.e ? "ERROR" : health.d?.status} />
         </header>
+        <MonitorControls page={n}/>
+        {m.demo && n!==2 && m.scope.group && <OffsetTable title="Theo dõi Consumer Group"
+          group={m.scope.group} topic={m.scope.topic||undefined}/>}
         <Alert v={health.e} />
         {
           [
@@ -972,7 +1032,7 @@ function App() {
           NT132 · {health.d?.project || "Đang kiểm tra API"} · GMT+7
         </footer>
       </main>
-    </>
+    </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(<MonitorProvider><App /></MonitorProvider>);

@@ -190,6 +190,8 @@ def consume(client, state, mode):
         balance = (line["snapshot"]["stock"] + line["quantity"]
                    if mode == "fault" else data["stock_after"])
         line["stock_view"] = dict(stock=balance, version=data["version"])
+        if mode == "fault":
+            line["fault_stock_view"] = line["stock_view"].copy()
         state["ends"][p] = n + 1
         del pending[data["product_id"]]
 
@@ -218,7 +220,7 @@ def replay_job(db, inv, pay, note, state, action, items):
             require(not state["external_change"], "Kho thay đổi ngoài phiên")
             consume(client, state, "normal" if action == "normal" else "fault")
             if state["ends"]:
-                positions(client, state["ends"])
+                state["kafka_commits"] = {str(tp.partition): tp.offset for tp in positions(client, state["ends"])}
                 state["phase"] = "NORMAL_DONE" if action == "normal" else "FAULTY"
             else:
                 state["phase"] = "REJECTED"
@@ -234,7 +236,7 @@ def replay_job(db, inv, pay, note, state, action, items):
                         state["processed_events"].remove(line["kafka"]["event_id"])
                 state["phase"] = "PREPARED"
             elif action == "reset-offset":
-                positions(client, state["offsets"], reset=True)
+                state["kafka_commits"] = {str(tp.partition): tp.offset for tp in positions(client, state["offsets"], reset=True)}
                 state["phase"] = "RESET"
             else:
                 parts = client.committed([TP(TOPIC, int(p)) for p in state["offsets"]], timeout=5)
@@ -243,7 +245,7 @@ def replay_job(db, inv, pay, note, state, action, items):
                 consume(client, state, "replay")
                 compare(inv, state)
                 require(state["synced"], "Replay chưa đồng bộ")
-                positions(client, state["ends"])
+                state["kafka_commits"] = {str(tp.partition): tp.offset for tp in positions(client, state["ends"])}
                 state["phase"] = "REPLAYED"
         compare(inv, state)
 

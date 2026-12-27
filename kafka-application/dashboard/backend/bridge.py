@@ -118,4 +118,4 @@ def fs(*args):
 def sale_command(*args):
     # Host version of the controller, using dependencies from the selected app image.
     code = (ROOT/"load_testing/flash_sale_controller.py").read_text(encoding="utf8")
-    return TOOLS+["--entrypoint","python","uc02","-Bu","-c",code,"start",*args]
+    return TOOLS+["--entrypoint","python","uc02","-Bu","-c",code,"start","--dashboard-samples",*args]
