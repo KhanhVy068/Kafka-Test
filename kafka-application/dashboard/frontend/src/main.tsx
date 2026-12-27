@@ -421,6 +421,19 @@ function Sale() {
   const heldId = m.held?.snapshot_id;
   const observedSale = heldId != null && d.kafka_snapshot_id > heldId ?
     data.filter((row) => row.kafka_snapshot_id != null && row.kafka_snapshot_id <= heldId).at(-1) : d;
+  const kafkaPanel = <>
+      <section className="monitor-panel">
+        <header><h2>Producer → {orders ?? "—"}</h2>
+          <select aria-label="Phạm vi Flash Sale" value={selection} onChange={(e) => setSelection(e.target.value)}>
+            <option value="orders">{orders ?? "Topic đơn hàng"}</option>
+            <option value="payments">{c?.names.payments ?? "Topic thanh toán"}</option>
+            <option value="all">Tổng {c?.group_ids.inventory ?? "Inventory"}</option>
+          </select>
+        </header>
+        <small>Peak Lag {fmt(d.peak_lag)} · {orders ?? "—"} trong {c?.group_ids.inventory ?? "—"}, lấy mẫu trong phiên. ACK và tồn kho tính riêng theo mã phiên.</small>
+      </section>
+      <OffsetTable title="Kafka Partition Live Monitor" group={group} topic={topic} sale={id && (!topic || topic === orders) ? observedSale : undefined} />
+  </>;
   function start(e) {
     e.preventDefault();
     const a = new FormData(e.currentTarget);
@@ -437,6 +450,7 @@ function Sale() {
   }
   return (
     <>
+      {m.demo && kafkaPanel}
       <div className="split">
         <section>
           <header>
@@ -538,18 +552,7 @@ function Sale() {
           <small>Thanh toán thành công {fmt(inv.payment_success)} · Thất bại {fmt(inv.payment_failure)}</small>
         </section>
       </div>
-      <Notice c={c}/>
-      <section className="monitor-panel">
-        <header><h2>Producer → {orders ?? "—"}</h2>
-          <select aria-label="Phạm vi Flash Sale" value={selection} onChange={(e) => setSelection(e.target.value)}>
-            <option value="orders">{orders ?? "Topic đơn hàng"}</option>
-            <option value="payments">{c?.names.payments ?? "Topic thanh toán"}</option>
-            <option value="all">Tổng {c?.group_ids.inventory ?? "Inventory"}</option>
-          </select>
-        </header>
-        <small>Peak Lag {fmt(d.peak_lag)} · {orders ?? "—"} trong {c?.group_ids.inventory ?? "—"}, lấy mẫu trong phiên. ACK và tồn kho tính riêng theo mã phiên.</small>
-      </section>
-      <OffsetTable title="Kafka Partition Live Monitor" group={group} topic={topic} sale={id && (!topic || topic === orders) ? observedSale : undefined} />
+      {!m.demo && <><Notice c={c}/>{kafkaPanel}</>}
       <div className="plots">
         <section>
           <header>
@@ -789,15 +792,16 @@ function Multi({ replay }: { replay: boolean }) {
       p.reload();
     });
   }
+  const scenarioMonitor = replay ? <ReplayMonitor session={d} sessionId={id} topic={topic} />
+    : <DistributionMonitor topic={topic} />;
   return (
     <>
-      <Notice c={c}/>
+      {m.demo ? scenarioMonitor : <Notice c={c}/>}
       <section><header><h2>{topic||"Trạng thái topic"}</h2><small>Leader và ISR hiện tại</small></header>
         <div className="row">{arr(c?.partitions).filter(x=>x.topic===topic).map(x=>
           <div key={x.partition} className="flow">P{x.partition} · Leader {broker(x.leader)} · ISR {ratio(x)} <Badge v={x.status}/></div>)}</div>
       </section>
-      {replay ? <ReplayMonitor session={d} sessionId={id} topic={topic} />
-        : <DistributionMonitor topic={topic} />}
+      {!m.demo && scenarioMonitor}
       <Alert v={j.error || p.e || r.e || h.e} />
       <div className="split">
         <section>

@@ -70,6 +70,8 @@ export function DistributionMonitor({ topic }: { topic?: string }) {
     inventory: topic ? sample.group_offsets[groupIds?.inventory ?? ""]?.topic_lag[topic] : null,
     notification: topic ? sample.group_offsets[groupIds?.notification ?? ""]?.topic_lag[topic] : null,
   }));
+  const plot = <Plot data={chart} title={"Consumer Lag · " + (topic ?? "topic thanh toán")}
+    keys={{inventory:"Inventory",notification:"Notification"}} />;
   return <>
     <section className="monitor-panel">
       <h2>Payment Service → {topic ?? "—"}</h2>
@@ -87,6 +89,6 @@ export function DistributionMonitor({ topic }: { topic?: string }) {
               ? "UNKNOWN" : row.partition_assignment ? "ASSIGNED" : "UNASSIGNED"}/>, <OffsetProgress row={row} />]))} />
       {scopedTopic !== topic && <small>Phạm vi bảng {scopedTopic}. Biểu đồ giữ topic thanh toán để so sánh hai nhánh.</small>}
     </section>
-    <Plot data={chart} title={"Consumer Lag · " + (topic ?? "topic thanh toán")} keys={{inventory:"Inventory",notification:"Notification"}} />
+    {m.demo ? <details><summary>Biểu đồ Lag của hai group</summary>{plot}</details> : plot}
   </>;
 }

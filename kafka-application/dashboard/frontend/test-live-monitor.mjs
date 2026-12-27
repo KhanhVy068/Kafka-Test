@@ -59,7 +59,9 @@ try {
     for (const [hash, title] of [[2, 'Kafka Partition Live Monitor'], [3, 'Kafka Cluster'],
       [4, 'Kafka Log'], [5, 'Payment Service']]) {
       await page.evaluate((n) => { location.hash = String(n); }, hash);
-      await page.getByRole('heading', { name: new RegExp(title) }).first().waitFor();
+      const heading = page.getByRole('heading', { name: new RegExp(title) }).first();
+      await heading.waitFor();
+      assert((await heading.boundingBox()).y < height / 2, `UC0${hash} monitor should appear near the top`);
       const measured = await page.evaluate(() => ({
         documentWidth: document.documentElement.scrollWidth,
         tables: [...document.querySelectorAll('main table')].length,

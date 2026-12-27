@@ -59,11 +59,15 @@
 .dashboard.demo-mode section {
   padding: 12px 16px;
   min-width: 0;
+  margin-bottom: 12px;
 }
 .dashboard.demo-mode section header {
   margin-bottom: 8px;
 }
 .dashboard.demo-mode .metrics b {
+  font-size: clamp(17px, 1.6vw, 27px);
+}
+.dashboard.demo-mode .split strong {
   font-size: clamp(17px, 1.6vw, 27px);
 }
 .dashboard.demo-mode .monitor-panel .scroll {

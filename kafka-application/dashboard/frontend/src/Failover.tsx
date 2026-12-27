@@ -111,7 +111,27 @@ export function Failover(){
  function command(path:string){
    j.run(async()=>{A("");await post("uc03/"+path)})
  }
+ const topology = <>
+ <section className="monitor-panel"><header><h2>Kafka Cluster · {shown ?? "—"}</h2>
+ <select value={shown||""} onChange={e=>T(e.target.value)}>{[...new Set(arr(c?.partitions).map(x=>x.topic))].map(t=><option key={t}>{t}</option>)}</select></header>
+ {report&&<div className="flow" aria-live="polite">
+ <span>{report.run_id} · {report.target} · Leader trước <b>{broker(report.old_leader)}</b></span>
+ <span>→ Leader mới <b>{broker(report.new_leader)}</b></span>
+ <span>ACK <strong>{fmt(report.samples?.at(-1)?.sent)}</strong></span>
+ <span>Đã xử lý <strong>{fmt(report.samples?.at(-1)?.processed)}</strong></span>
+ </div>}
+ <Metrics items={[["Broker online",c?.active],["Broker offline",c?.observed?c.expected-c.active:null],["Controller",broker(c?.controller)],
+ ["Replica trong ISR · topic",shownParts.length?shownParts.reduce((n,x)=>n+x.isr.length,0):null],
+ ["URP · topic",shownParts.length?shownParts.filter(x=>x.isr.length<x.rf).length:null],["URP · phạm vi giám sát",c?.urp],
+ ["Offline partitions · topic",shownParts.length?shownParts.filter(x=>x.leader==null).length:null],["Offline partitions · phạm vi giám sát",c?.offline]]}/>
+ <Table cols={["Partition","Leader trước","Leader hiện tại","Replicas","ISR","Min ISR","Trạng thái"]}
+ rows={shownParts.map(x=>["P"+x.partition,broker(x.leader_before),<span className="tag lead">{broker(x.leader)}</span>,list(x.replicas),
+   ratio(x)+" · "+list(x.isr),x.minimum,<Badge v={x.status}/>])}/>
+ </section>
+ <Cards c={c} topic={shown} selected={shown===orders?target:null}/>
+ </>
  return <>
+ {m.demo && topology}
  <section className="uc03">
  <header><h2>Chuyển Leader và phục hồi broker</h2>
  <span className={"tag "+(eligible?"good":"warn")}>Broker Control · {eligible?"Đã kết nối":c?"Chỉ quan sát":"Đang kết nối"}</span></header>
@@ -180,23 +200,7 @@ export function Failover(){
  <Alert v={j.error||result.e||h.e}/>
  </section>
  {report&&<Timeline s={report}/>}
- <section className="monitor-panel"><header><h2>Kafka Cluster · {shown ?? "—"}</h2>
- <select value={shown||""} onChange={e=>T(e.target.value)}>{[...new Set(arr(c?.partitions).map(x=>x.topic))].map(t=><option key={t}>{t}</option>)}</select></header>
- {report&&<div className="flow" aria-live="polite">
- <span>{report.run_id} · {report.target} · Leader trước <b>{broker(report.old_leader)}</b></span>
- <span>→ Leader mới <b>{broker(report.new_leader)}</b></span>
- <span>ACK <strong>{fmt(report.samples?.at(-1)?.sent)}</strong></span>
- <span>Đã xử lý <strong>{fmt(report.samples?.at(-1)?.processed)}</strong></span>
- </div>}
- <Metrics items={[["Broker online",c?.active],["Broker offline",c?.observed?c.expected-c.active:null],["Controller",broker(c?.controller)],
- ["Replica trong ISR · topic",shownParts.length?shownParts.reduce((n,x)=>n+x.isr.length,0):null],
- ["URP · topic",shownParts.length?shownParts.filter(x=>x.isr.length<x.rf).length:null],["URP · phạm vi giám sát",c?.urp],
- ["Offline partitions · topic",shownParts.length?shownParts.filter(x=>x.leader==null).length:null],["Offline partitions · phạm vi giám sát",c?.offline]]}/>
- <Table cols={["Partition","Leader trước","Leader hiện tại","Replicas","ISR","Min ISR","Trạng thái"]}
- rows={shownParts.map(x=>["P"+x.partition,broker(x.leader_before),<span className="tag lead">{broker(x.leader)}</span>,list(x.replicas),
-   ratio(x)+" · "+list(x.isr),x.minimum,<Badge v={x.status}/>])}/>
- </section>
- <Cards c={c} topic={shown} selected={shown===orders?target:null}/>
+ {!m.demo && topology}
  <section><h2>Sự kiện Kafka quan sát được</h2>
  <Table cols={["Thời gian","Sự kiện","Đối tượng","Thay đổi"]}
  rows={arr(c?.events).filter(x=>!shown||!x.target.includes(":")||x.target.startsWith(shown+":")).slice(0,20)
